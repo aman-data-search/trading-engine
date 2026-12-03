@@ -18,13 +18,23 @@ from main import generate_production_filename_base, DB_PARAMS
 
 warnings.filterwarnings('ignore', category=UserWarning)
 
-DB_TICKER_MAP = {
-    'US500.cash': 'SP500',
-    'USOIL.cash': 'WTI_Crude',
-    'US100.cash': 'NAS100',
-    'GER40.cash': 'DE40',
-    'NATGAS.cash': 'NatGas'
-}
+DEFAULT_REGISTRY = "instruments.json"
+
+
+def db_symbol_for(symbol, registry_path=DEFAULT_REGISTRY):
+    """Return the db_symbol for an instrument, from instruments.json.
+
+    The registry is the only source of truth for the symbol mapping
+    (master plan v2.4, Step 21, Section 3.10). There is no hardcoded
+    ticker map in this file: a symbol with no registry entry falls back
+    to itself, as the old map's .get(symbol, symbol) did.
+    """
+    with open(registry_path, "r", encoding="utf-8") as f:
+        registry = json.load(f)
+    entry = registry.get("instruments", {}).get(symbol)
+    if entry is None:
+        return symbol
+    return entry.get("db_symbol", symbol)
 
 
 def generate_m2m_equity(symbol: str, strategy_name: Optional[str] = None, 
@@ -55,7 +65,7 @@ def generate_m2m_equity(symbol: str, strategy_name: Optional[str] = None,
     
     # 1. Fetch High-Resolution Price Data (DuckDB Vault -> PostgreSQL Fallback)
     table_name = "master_cfds_M1"
-    db_query_symbol = DB_TICKER_MAP.get(symbol, symbol)
+    db_query_symbol = db_symbol_for(symbol)
     prices_df = pd.DataFrame()
     
     duckdb_file = "quant_vault.duckdb"
@@ -193,7 +203,16 @@ def generate_m2m_equity(symbol: str, strategy_name: Optional[str] = None,
 
 if __name__ == "__main__":
     import sys
-    target_sym = sys.argv[1] if len(sys.argv) > 1 else "BTCUSD"
+    if len(sys.argv) < 2:
+        try:
+            with open(DEFAULT_REGISTRY, "r", encoding="utf-8") as _f:
+                _available = ", ".join(sorted(json.load(_f).get("instruments", {})))
+        except Exception:
+            _available = "(registry unreadable)"
+        print("[USAGE] python m2m_generator.py <symbol>")
+        print(f"[USAGE] Available instruments: {_available}")
+        sys.exit(1)
+    target_sym = sys.argv[1]
     m2m, tr = generate_m2m_equity(target_sym)
     print(f"[SUCCESS] Reconstructed {len(m2m)} M2M intervals for {target_sym}.")
     print(f"Final Strategy Equity: ${m2m['Strategy_Equity'].iloc[-1]:,.2f} | Final Benchmark Equity: ${m2m['Benchmark_Equity'].iloc[-1]:,.2f}")
