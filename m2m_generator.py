@@ -14,6 +14,7 @@ import psycopg2
 import duckdb
 
 import strategy
+import data_split
 from main import generate_production_filename_base, DB_PARAMS
 
 warnings.filterwarnings('ignore', category=UserWarning)
@@ -37,8 +38,42 @@ def db_symbol_for(symbol, registry_path=DEFAULT_REGISTRY):
     return entry.get("db_symbol", symbol)
 
 
+def _resolve_m2m_range(config, manifest_path=None):
+    """Date range for the M2M price query: the split manifest first,
+    then the config's single_run_bounds. No hardcoded dates anywhere.
+
+    The manifest is the single source of truth for the data range (same
+    pattern as sensitivity.py): if the data range changes and the split is
+    rebuilt, the new manifest range is picked up automatically. The config
+    bounds are only a fallback for when no manifest exists yet. If neither
+    source has the range, raise naming what is missing - never silently
+    fall back to a hardcoded range.
+    """
+    try:
+        manifest = data_split.read_manifest(manifest_path)
+    except FileNotFoundError:
+        manifest = None
+    if manifest is not None:
+        history = manifest.get("history") or {}
+        start, end = history.get("start"), history.get("end")
+        if start and end:
+            return start + " 00:00:00", end + " 23:59:00"
+    single_bounds = config.get("single_run_bounds", {})
+    start = single_bounds.get("start_date")
+    end = single_bounds.get("end_date")
+    if start and end:
+        return start, end
+    raise ValueError(
+        "Cannot resolve the M2M date range: no split manifest found at %s "
+        "and config has no single_run_bounds start_date/end_date - run the "
+        "split first or set single_run_bounds in the config"
+        % (manifest_path or data_split.default_manifest_path())
+    )
+
+
 def generate_m2m_equity(symbol: str, strategy_name: Optional[str] = None, 
-                        config_path: str = 'config_backtest.json') -> Tuple[pd.DataFrame, pd.DataFrame]:
+                        config_path: str = 'config_backtest.json',
+                        manifest_path: Optional[str] = None) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Reconstructs continuous high-resolution M2M equity curves from discrete trade ledgers
     using universal signed-unit valuation:
@@ -59,9 +94,7 @@ def generate_m2m_equity(symbol: str, strategy_name: Optional[str] = None,
     master_capital = float(sim_settings.get("starting_balance", 100000.0))
     leverage = max(1.0, float(sim_settings.get("leverage", 1.0)))
     
-    single_bounds = config.get("single_run_bounds", {})
-    start_date = single_bounds.get("start_date", "2018-01-01 22:00:00")
-    end_date = single_bounds.get("end_date", "2024-12-31 23:59:00")
+    start_date, end_date = _resolve_m2m_range(config, manifest_path)
     
     # 1. Fetch High-Resolution Price Data (DuckDB Vault -> PostgreSQL Fallback)
     table_name = "master_cfds_M1"
