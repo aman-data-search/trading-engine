@@ -1,0 +1,51 @@
+{
+  "mandate_policy_version": "2026.1",
+  "_comment": "Institutional Segregated Managed Account (SMA) Risk Tier Registry and Mandate Governance Policy",
+  "tiers": {
+    "1": {
+      "name": "Tier 1: Conservative (Preservation)",
+      "exposure_scale_factor": 0.50,
+      "max_peak_drawdown_limit": -0.10,
+      "warning_drawdown_ratio": 0.50,
+      "recovery_drawdown_ratio": 0.50,
+      "target_annual_vol": 0.08,
+      "vol_range_min": 0.06,
+      "vol_range_max": 0.10,
+      "target_gross_exposure_pct": 14.0,
+      "whipsaw_tolerance": "LOW",
+      "regime_filter_strictness": "GATED",
+      "de_risking_warning_action": "LIQUIDATE_AND_HALVE_SCALE",
+      "hard_cease_breach_action": "LIQUIDATE_AND_FREEZE"
+    },
+    "2": {
+      "name": "Tier 2: Balanced (Absolute Return)",
+      "exposure_scale_factor": 1.00,
+      "max_peak_drawdown_limit": -0.16,
+      "warning_drawdown_ratio": 0.50,
+      "recovery_drawdown_ratio": 0.50,
+      "target_annual_vol": 0.14,
+      "vol_range_min": 0.12,
+      "vol_range_max": 0.15,
+      "target_gross_exposure_pct": 28.7,
+      "whipsaw_tolerance": "NORMAL",
+      "regime_filter_strictness": "BASELINE",
+      "de_risking_warning_action": "LIQUIDATE_AND_HALVE_SCALE",
+      "hard_cease_breach_action": "LIQUIDATE_AND_FREEZE"
+    },
+    "3": {
+      "name": "Tier 3: Opportunistic (Growth)",
+      "exposure_scale_factor": 1.50,
+      "max_peak_drawdown_limit": -0.30,
+      "warning_drawdown_ratio": 0.50,
+      "recovery_drawdown_ratio": 0.50,
+      "target_annual_vol": 0.25,
+      "vol_range_min": 0.20,
+      "vol_range_max": 0.30,
+      "target_gross_exposure_pct": 43.0,
+      "whipsaw_tolerance": "HIGH",
+      "regime_filter_strictness": "RELAXED",
+      "de_risking_warning_action": "LIQUIDATE_AND_HALVE_SCALE",
+      "hard_cease_breach_action": "LIQUIDATE_AND_FREEZE"
+    }
+  }
+}
