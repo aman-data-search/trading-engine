@@ -1421,7 +1421,7 @@ class CentralPortfolioEngine:
 
         roster_assets = []
         for s_cfg in self.strategy_roster:
-            roster_assets.extend(s_cfg.get("target_assets", []))
+            roster_assets.extend(s_cfg.get("target_assets") or explicit_target_assets or [])
 
         self.target_assets = list(dict.fromkeys(roster_assets))
         if explicit_target_assets:
@@ -1446,7 +1446,7 @@ class CentralPortfolioEngine:
             s_cls_name = s_cfg["strategy_class"]
             s_alloc = float(s_cfg.get("allocation_pct", 0.0))
             s_tf = str(s_cfg.get("timeframe", self.timeframe)).strip().lower()
-            s_assets = list(s_cfg.get("target_assets", []))
+            s_assets = list(s_cfg.get("target_assets") or explicit_target_assets or [])
 
             if isinstance(s_cls_name, str):
                 strat_cls = getattr(strategy, s_cls_name, strategy.ACTIVE_STRATEGY)
@@ -1717,7 +1717,7 @@ class CentralPortfolioEngine:
             s_tf = str(s_cfg.get("timeframe", self.timeframe)).strip().lower()
             strat_boundary_masks[s_idx, :] = self._vectorize_boundaries(self.matrix_df.index, s_tf)
 
-            s_assets = s_cfg.get("target_assets", [])
+            s_assets = s_cfg.get("target_assets") or self.target_assets or []
             for a_idx, sym in enumerate(self.target_assets):
                 if sym in s_assets:
                     strat_asset_masks[s_idx, a_idx] = True

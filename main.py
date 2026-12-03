@@ -59,7 +59,7 @@ if PORTFOLIO_MODE == "PORTFOLIO":
     # Unified universe of all assets across all configured strategies
     roster_assets = []
     for s_cfg in STRATEGY_ROSTER:
-        roster_assets.extend(s_cfg.get("target_assets", []))
+        roster_assets.extend(s_cfg.get("target_assets") or CONFIG.get("target_assets", []))
     TARGET_ASSETS = list(dict.fromkeys(roster_assets))
     
     # Identify lowest timeframe across strategies or use fallback
@@ -803,7 +803,7 @@ def execute_live_forward_tracking():
             s_cls_name = s_cfg["strategy_class"]
             s_alloc = float(s_cfg.get("allocation_pct", 0.0))
             s_tf = str(s_cfg.get("timeframe", "1d")).strip().lower()
-            s_assets = list(s_cfg.get("target_assets", []))
+            s_assets = list(s_cfg.get("target_assets") or live_cfg.get("target_assets", []))
 
             strat_cls = getattr(strategy, s_cls_name) if hasattr(strategy, s_cls_name) else ACTIVE_STRATEGY
             s_nominal_cap = init_cap * s_alloc
