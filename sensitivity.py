@@ -33,6 +33,7 @@ import main
 from main import compile_master_hybrid_matrix, DB_PARAMS, TARGET_ASSETS, generate_production_filename_base
 from execution_handler import BaseBroker
 from trading_engine import CentralPortfolioEngine
+import data_split
 
 warnings.filterwarnings('ignore')
 load_dotenv()
@@ -40,8 +41,8 @@ load_dotenv()
 # ==============================================================================
 # MASTER SENSITIVITY TESTING CONFIGURATION USER MATRIX
 # ==============================================================================
-START_DATE = "2018-01-01 22:00:00"  # Isolated OOS validation timeline
-END_DATE   = "2024-12-31 23:59:00"  # Isolated OOS validation timeline
+# No hardcoded dates here: the validation window comes from the split
+# manifest (data_split.py) — see _validation_bounds_from_manifest.
 
 # Timeframe Configuration: Force execution interval ('1m', '5m', '15m', '1h', '4h', '1d'). Set to None to use config default.
 OVERRIDE_TIMEFRAME = "1d"
@@ -199,7 +200,32 @@ def _run_grid_point(args) -> Optional[Dict[str, Any]]:
         return None
 
 
-def run_sensitivity_pipeline():
+def _validation_bounds_from_manifest(manifest_path=None):
+    """Validation window from the split manifest (data_split.py).
+
+    Returns (start, end) as "YYYY-MM-DD HH:MM:SS" strings covering the
+    whole validation part: start of its first day to end of its last day.
+    The manifest is the single source of truth for the 25/45/30 split; a
+    missing manifest raises instead of falling back to hardcoded dates.
+    """
+    manifest = data_split.read_manifest(manifest_path)
+    part = manifest["parts"]["validation"]
+    return part["start"] + " 00:00:00", part["end"] + " 23:59:00"
+
+
+def merge_grid_params(grid_values):
+    """Merge one grid point's values with strategy DEFAULT_PARAMS.
+
+    Grid values win on overlap; every other default survives. The sweep
+    varies the grid keys only — it never replaces the defaults with the
+    grid values alone, and it never picks a new value (check, not search).
+    """
+    merged = dict(strategy.DEFAULT_PARAMS)
+    merged.update(dict(grid_values))
+    return merged
+
+
+def run_sensitivity_pipeline(manifest_path=None):
     print("======================================================================")
     print("   IGNITING MULTI-THREADED HYPERPARAMETER SENSITIVITY SWEEPER (V3.0)  ")
     print("======================================================================")
@@ -238,7 +264,9 @@ def run_sensitivity_pipeline():
 
     print(f"[DATA MATRIX] Compiling master matrix for timeframe {timeframe_str.upper()}... ", end="", flush=True)
     master_matrix = compile_master_hybrid_matrix(DB_PARAMS, timeframe_str, target_assets=target_assets)
-    sliced_matrix = master_matrix.loc[START_DATE:END_DATE].copy()
+    start_date, end_date = _validation_bounds_from_manifest(manifest_path)
+    print(f"[SPLIT] Validation window from manifest: {start_date} to {end_date}")
+    sliced_matrix = master_matrix.loc[start_date:end_date].copy()
     
     # Pre-aggregate matrix data outside the loop if required
     if timeframe_str not in ["1m", "1min"]:
@@ -262,7 +290,7 @@ def run_sensitivity_pipeline():
 
     worker_payloads = []
     for vals in grid_mesh:
-        param_dict = dict(zip(param_keys, vals))
+        param_dict = merge_grid_params(dict(zip(param_keys, vals)))
         worker_payloads.append((
             param_dict, sliced_matrix, target_assets, strat_cls, starting_balance,
             friction_bps, leverage, periods_per_year, n_days, vol_floor, max_weight, worker_tf
