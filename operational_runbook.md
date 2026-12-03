@@ -209,7 +209,7 @@ within the 3–5 variations. One mechanism gets 3–5 trials only.
 **Delete (from the codebase files — do not archive):**
 1. Remove it from `target_assets`.
 2. Delete its entry from `"instruments"` in `instruments.json` entirely — no `"archived_instruments"` section, no preserved metadata.
-3. Delete its `.parquet` file in `data/` and drop its DuckDB table. Do not touch the database file — Aman moves it himself.
+3. Delete its `.parquet` file in `data/` and drop its DuckDB table. That is a table-level operation inside the database — do not move or delete the database file itself; Aman moves it himself.
 4. Leave its old backtest logs, split manifest entries, and Trial Ledger
    entries alone — they are the audit trail.
 
