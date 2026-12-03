@@ -39,13 +39,15 @@
                 "strategy_id": "TSMOM_VolSized",
                 "strategy_class": "SMA50_TSMOM_VolSizing",
                 "timeframe": "1d",
-                "allocation_pct": 0.60
+                "allocation_pct": 0.60,
+                "target_assets": ["BTCUSD", "US100.cash"]
             },
             {
                 "strategy_id": "Bollinger_TSMR",
                 "strategy_class": "CryptoBollingerBreakout_VolSizing",
                 "timeframe": "1d",
-                "allocation_pct": 0.40
+                "allocation_pct": 0.40,
+                "target_assets": ["BTCUSD", "XAUUSD"]
             }
         ],
         "_comment_strategies": "Live strategy roster. The sum of allocation_pct across all active strategies must equal exactly 1.00 (100% nominal capital partition)."

@@ -41,19 +41,43 @@
         "strategy_id": "Vault_Break_US100",
         "strategy_class": "Vault_Break",
         "timeframe": "30m",
-        "allocation_pct": 0.34
+        "allocation_pct": 0.34,
+        "target_assets": [
+          "US100.cash",
+          "XAUUSD",
+          "BTCUSD",
+          "EURUSD",
+          "USDJPY",
+          "USOIL.cash"
+        ]
       },
       {
         "strategy_id": "VWAP_Pullback_ADX_US100",
         "strategy_class": "VWAP_Pullback_ADX",
         "timeframe": "5m",
-        "allocation_pct": 0.33
+        "allocation_pct": 0.33,
+        "target_assets": [
+          "US100.cash",
+          "XAUUSD",
+          "BTCUSD",
+          "EURUSD",
+          "USDJPY",
+          "USOIL.cash"
+        ]
       },
       {
         "strategy_id": "Overnight_Bias_ORB_US100",
         "strategy_class": "Overnight_Bias_ORB",
         "timeframe": "15m",
-        "allocation_pct": 0.33
+        "allocation_pct": 0.33,
+        "target_assets": [
+          "US100.cash",
+          "XAUUSD",
+          "BTCUSD",
+          "EURUSD",
+          "USDJPY",
+          "USOIL.cash"
+        ]
       }
     ],
     "_comment_strategies": "Strategy roster. The sum of allocation_pct across all active strategies must equal exactly 1.00."
