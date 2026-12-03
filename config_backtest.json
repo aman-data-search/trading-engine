@@ -2,27 +2,30 @@
   "engine_mode": "BACKTEST",
   "portfolio_mode": "SINGLE",
   "_comment_portfolio_mode": "Supported operational modes: 'SINGLE' (isolated single-strategy evaluation) or 'PORTFOLIO' (hierarchical multi-strategy allocation)",
-
   "investor_mandate": {
     "enabled": false,
     "selected_tier": 3,
     "mandate_registry": "risk_mandates.json",
     "_comment": "Institutional Segregated Managed Account (SMA) Risk Tier Mandate. Set enabled=false for unconstrained strategy baseline evaluation."
   },
-
   "warmup_settings": {
     "enabled": true,
     "warmup_days": 30,
     "_comment": "Pulls historical data prior to start_date to pre-warm rolling indicator buffers (Daily ATR 15 completed trading sessions minimum)."
   },
-
   "single_strategy_settings": {
     "strategy_class": "Vault_Break",
     "strategy_timeframe": "30m",
-    "target_assets": ["US100.cash", "XAUUSD", "USOIL.cash","BTCUSD"],
+    "target_assets": [
+      "US100.cash",
+      "XAUUSD",
+      "BTCUSD",
+      "EURUSD",
+      "USDJPY",
+      "USOIL.cash"
+    ],
     "_comment_single_strategy": "Active configuration utilized strictly when portfolio_mode is set to 'SINGLE'"
   },
-
   "portfolio_strategy_settings": {
     "rebalancing_frequency": "NONE",
     "_comment_rebalancing_frequency": "Periodic macro rebalance interval: 'NONE', '1M', '3M', '6M', or '1Y'.",
@@ -31,11 +34,11 @@
       "warmup_days": 60,
       "lookback_days": 60,
       "decay_factor": 0.94,
-      "distance_cut": 0.50,
+      "distance_cut": 0.5,
       "target_annual_vol": 0.35,
       "max_portfolio_leverage": 1.0,
-      "drift_threshold": 0.10,
-      "vol_spike_delever_pct": 0.20,
+      "drift_threshold": 0.1,
+      "vol_spike_delever_pct": 0.2,
       "relever_cooling_days": 5,
       "margin_cap_pct": 1.0,
       "dust_threshold_usd": 500.0,
@@ -47,75 +50,94 @@
         "strategy_class": "Vault_Break",
         "timeframe": "30m",
         "allocation_pct": 0.34,
-        "target_assets": ["US100.cash", "XAUUSD", "USOIL.cash", "BTCUSD"]
+        "target_assets": [
+          "US100.cash",
+          "XAUUSD",
+          "BTCUSD",
+          "EURUSD",
+          "USDJPY",
+          "USOIL.cash"
+        ]
       },
       {
         "strategy_id": "VWAP_Pullback_ADX_US100",
         "strategy_class": "VWAP_Pullback_ADX",
         "timeframe": "5m",
         "allocation_pct": 0.33,
-        "target_assets": ["US100.cash", "XAUUSD", "USOIL.cash"]
+        "target_assets": [
+          "US100.cash",
+          "XAUUSD",
+          "BTCUSD",
+          "EURUSD",
+          "USDJPY",
+          "USOIL.cash"
+        ]
       },
       {
         "strategy_id": "Overnight_Bias_ORB_US100",
         "strategy_class": "Overnight_Bias_ORB",
         "timeframe": "15m",
         "allocation_pct": 0.33,
-        "target_assets": ["US100.cash", "XAUUSD", "USOIL.cash"]
+        "target_assets": [
+          "US100.cash",
+          "XAUUSD",
+          "BTCUSD",
+          "EURUSD",
+          "USDJPY",
+          "USOIL.cash"
+        ]
       }
     ],
     "_comment_strategies": "Strategy roster. The sum of allocation_pct across all active strategies must equal exactly 1.00."
   },
-
   "strategy_timeframe": "30m",
   "_comment_strategy_timeframe": "Fallback base structural timeframe interval: '1m', '5m', '15m', '30m', '1h', '4h', or '1d'",
-
-  "target_assets": ["US100.cash", "XAUUSD", "USOIL.cash", "BTCUSD"],
-  "_comment_available_universe": "Full MT5/PostgreSQL universe array: ['BTCUSD', 'ETHUSD', 'EURUSD', 'USDJPY', 'AUDUSD', 'GBPUSD', 'XAUUSD', 'USOIL.cash', 'NATGAS.cash', 'US500.cash', 'US100.cash', 'GER40.cash', 'DXY.cash']",
-
+  "target_assets": [
+    "US100.cash",
+    "XAUUSD",
+    "BTCUSD",
+    "EURUSD",
+    "USDJPY",
+    "USOIL.cash"
+  ],
+  "_comment_available_universe": "Full MT5/PostgreSQL universe array: ['US100.cash', 'XAUUSD', 'BTCUSD', 'EURUSD', 'USDJPY', 'USOIL.cash']",
   "_data_splits_architecture": {
     "train_split": "January 1st, 2020 - December 31st, 2023",
     "validation_split": "January 1st, 2024 - December 31st, 2024",
     "testing_split": "January 1st, 2025 - July 30th, 2026 07:45:00"
   },
-
   "single_run_bounds": {
     "start_date": "2020-01-01 00:00:00",
     "end_date": "2026-07-30 07:45:00",
     "_comment_single_run_bounds": "Unified development timeline spanning Train + Validation + Test"
   },
-
   "train_bounds": {
     "start_date": "2020-01-01 00:00:00",
     "end_date": "2023-12-31 23:59:00",
     "_comment": "In-sample training split: January 1st, 2020 through December 31st, 2023"
   },
-
   "validation_bounds": {
     "start_date": "2024-01-01 00:00:00",
     "end_date": "2024-12-31 23:59:00",
     "_comment": "Out-of-sample validation split: January 1st, 2024 through December 31st, 2024"
   },
-
   "test_bounds": {
     "start_date": "2025-01-01 00:00:00",
     "end_date": "2026-07-30 07:45:00",
     "_comment": "Out-of-sample blind testing split: January 1st, 2025 through July 30th, 2026 07:45:00"
   },
-
   "portfolio_allocation": {
     "allocation_model": "INVERSE_VOLATILITY",
     "_comment_allocation_model": "Supported models: 'INVERSE_VOLATILITY', 'EQUAL_WEIGHT'",
     "vol_floor": 0.05,
     "_comment_vol_floor": "Harvey et al. (2018) minimum normalized ATR volatility floor (5.0%)",
-    "max_weight": 0.50,
+    "max_weight": 0.5,
     "_comment_max_weight": "Harvey et al. (2018) single-asset concentration ceiling (50.0%)",
     "lookback_window": 21
   },
-
   "simulation_settings": {
     "starting_balance": 100000.0,
-    "friction_per_trade_percentage": 0.10,
+    "friction_per_trade_percentage": 0.1,
     "leverage": 1,
     "_comment_leverage": "1:N margin ratio. Confirm this matches your broker margin terms.",
     "equity_circuit_breaker_usd": 0.0,

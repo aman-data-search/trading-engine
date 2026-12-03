@@ -12,18 +12,6 @@
                 "contract_size": 1.0
             }
         },
-        "ETHUSD": {
-            "db_symbol": "ETHUSD",
-            "table_name": "master_cfds_M1",
-            "asset_class": "CRYPTO",
-            "index_column": "timestamp",
-            "metadata": {
-                "volume_min": 0.01,
-                "volume_max": 5.0,
-                "volume_step": 0.01,
-                "contract_size": 10.0
-            }
-        },
         "EURUSD": {
             "db_symbol": "EURUSD",
             "table_name": "master_cfds_M1",
@@ -38,30 +26,6 @@
         },
         "USDJPY": {
             "db_symbol": "USDJPY",
-            "table_name": "master_cfds_M1",
-            "asset_class": "FOREX",
-            "index_column": "timestamp",
-            "metadata": {
-                "volume_min": 0.01,
-                "volume_max": 50.0,
-                "volume_step": 0.01,
-                "contract_size": 100000.0
-            }
-        },
-        "AUDUSD": {
-            "db_symbol": "AUDUSD",
-            "table_name": "master_cfds_M1",
-            "asset_class": "FOREX",
-            "index_column": "timestamp",
-            "metadata": {
-                "volume_min": 0.01,
-                "volume_max": 50.0,
-                "volume_step": 0.01,
-                "contract_size": 100000.0
-            }
-        },
-        "GBPUSD": {
-            "db_symbol": "GBPUSD",
             "table_name": "master_cfds_M1",
             "asset_class": "FOREX",
             "index_column": "timestamp",
@@ -96,30 +60,6 @@
                 "contract_size": 100.0
             }
         },
-        "NATGAS.cash": {
-            "db_symbol": "NatGas",
-            "table_name": "master_cfds_M1",
-            "asset_class": "COMMODITY",
-            "index_column": "timestamp",
-            "metadata": {
-                "volume_min": 0.01,
-                "volume_max": 50.0,
-                "volume_step": 0.01,
-                "contract_size": 1000.0
-            }
-        },
-        "US500.cash": {
-            "db_symbol": "SP500",
-            "table_name": "master_cfds_M1",
-            "asset_class": "INDEX",
-            "index_column": "timestamp",
-            "metadata": {
-                "volume_min": 0.01,
-                "volume_max": 1000.0,
-                "volume_step": 0.01,
-                "contract_size": 1.0
-            }
-        },
         "US100.cash": {
             "db_symbol": "NAS100",
             "table_name": "master_cfds_M1",
@@ -130,30 +70,6 @@
                 "volume_max": 1000.0,
                 "volume_step": 0.01,
                 "contract_size": 1.0
-            }
-        },
-        "GER40.cash": {
-            "db_symbol": "DE40",
-            "table_name": "master_cfds_M1",
-            "asset_class": "INDEX",
-            "index_column": "timestamp",
-            "metadata": {
-                "volume_min": 0.01,
-                "volume_max": 1000.0,
-                "volume_step": 0.01,
-                "contract_size": 1.0
-            }
-        },
-        "DXY.cash": {
-            "db_symbol": "DXY",
-            "table_name": "master_cfds_M1",
-            "asset_class": "INDEX",
-            "index_column": "timestamp",
-            "metadata": {
-                "volume_min": 0.01,
-                "volume_max": 1000.0,
-                "volume_step": 0.01,
-                "contract_size": 100.0
             }
         }
     }
