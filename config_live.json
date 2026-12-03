@@ -13,12 +13,6 @@
     "single_strategy_settings": {
         "strategy_class": "SMA50_TSMOM_VolSizing",
         "strategy_timeframe": "1d",
-        "target_assets": [
-            "BTCUSD",
-            "NATGAS.cash",
-            "US100.cash",
-            "XAUUSD"
-        ],
         "_comment_single_strategy": "Active configuration utilized strictly when portfolio_mode is set to 'SINGLE'"
     },
 
@@ -45,15 +39,13 @@
                 "strategy_id": "TSMOM_VolSized",
                 "strategy_class": "SMA50_TSMOM_VolSizing",
                 "timeframe": "1d",
-                "allocation_pct": 0.60,
-                "target_assets": ["BTCUSD", "US100.cash"]
+                "allocation_pct": 0.60
             },
             {
                 "strategy_id": "Bollinger_TSMR",
                 "strategy_class": "CryptoBollingerBreakout_VolSizing",
                 "timeframe": "1d",
-                "allocation_pct": 0.40,
-                "target_assets": ["BTCUSD", "XAUUSD"]
+                "allocation_pct": 0.40
             }
         ],
         "_comment_strategies": "Live strategy roster. The sum of allocation_pct across all active strategies must equal exactly 1.00 (100% nominal capital partition)."
@@ -64,11 +56,13 @@
 
     "target_assets": [
         "BTCUSD",
-        "NATGAS.cash",
-        "US100.cash",
-        "XAUUSD"
+        "EURUSD",
+        "USDJPY",
+        "XAUUSD",
+        "USOIL.cash",
+        "US100.cash"
     ],
-    "_comment_available_universe": "Full MT5/PostgreSQL universe array: ['BTCUSD', 'ETHUSD', 'EURUSD', 'USDJPY', 'AUDUSD', 'GBPUSD', 'XAUUSD', 'USOIL.cash', 'NATGAS.cash', 'US500.cash', 'US100.cash', 'GER40.cash', 'DXY.cash']",
+    "_comment_available_universe": "The single list of active instruments, in instruments.json order. Every strategy roster reads from this list; do not add a per-strategy target_assets list.",
 
     "warmup_lookback": 250,
     "poll_interval_seconds": 5,
