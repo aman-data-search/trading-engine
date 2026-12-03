@@ -309,7 +309,12 @@ def compile_master_hybrid_matrix(db_params: Dict[str, Any], timeframe: str,
                 print(f"[WARNING] Table mapping for asset {symbol} ({db_symbol}) is empty in DB. Skipping.")
                 continue
             
-        df['Master_Date'] = pd.to_datetime(df['Master_Date'])
+        # DuckDB returns timestamps in the session timezone (e.g. PKT on a
+        # Pakistan machine). Normalize to UTC clock readings first, or the
+        # tz-naive date slicing below raises "Cannot compare tz-naive and
+        # tz-aware datetime-like objects". The engine treats a naive index
+        # as UTC, so this also keeps ET conversion correct.
+        df['Master_Date'] = pd.to_datetime(df['Master_Date'], utc=True).dt.tz_localize(None)
         df.set_index('Master_Date', inplace=True)
         df.sort_index(inplace=True)
         df = df[~df.index.duplicated(keep='first')]
@@ -594,7 +599,11 @@ def execute_standard_backtest_pass():
         strat_class_name = single_cfg.get("strategy_class", ACTIVE_STRATEGY.__name__)
         strat_cls = getattr(strategy, strat_class_name, ACTIVE_STRATEGY)
         strat_params = single_cfg.get("strategy_params", getattr(strategy, "DEFAULT_PARAMS", {}))
-        
+        # The strategy's sizing cap is leverage-aware: the broker leverage
+        # from simulation_settings is the single source of truth.
+        strat_params = dict(strat_params)
+        strat_params["leverage"] = float(leverage)
+
         print(f"[SINGLE] Active Isolated Strategy: {strat_cls.__name__} | Timeframe: {STRATEGY_TIMEFRAME.upper()} | Universe: {TARGET_ASSETS}")
         engine = CentralPortfolioEngine(
             matrix_df=master_matrix,

@@ -2,7 +2,7 @@
     "instruments": {
         "BTCUSD": {
             "db_symbol": "BTCUSD",
-            "table_name": "master_cfds_M1",
+            "table_name": "btcusd_m1",
             "asset_class": "CRYPTO",
             "index_column": "timestamp",
             "metadata": {
@@ -14,7 +14,7 @@
         },
         "EURUSD": {
             "db_symbol": "EURUSD",
-            "table_name": "master_cfds_M1",
+            "table_name": "eurusd_m1",
             "asset_class": "FOREX",
             "index_column": "timestamp",
             "metadata": {
@@ -26,7 +26,7 @@
         },
         "USDJPY": {
             "db_symbol": "USDJPY",
-            "table_name": "master_cfds_M1",
+            "table_name": "usdjpy_m1",
             "asset_class": "FOREX",
             "index_column": "timestamp",
             "metadata": {
@@ -38,7 +38,7 @@
         },
         "XAUUSD": {
             "db_symbol": "XAUUSD",
-            "table_name": "master_cfds_M1",
+            "table_name": "xauusd_m1",
             "asset_class": "METAL",
             "index_column": "timestamp",
             "metadata": {
@@ -50,7 +50,7 @@
         },
         "USOIL.cash": {
             "db_symbol": "WTI_Crude",
-            "table_name": "master_cfds_M1",
+            "table_name": "usoil_cash_m1",
             "asset_class": "COMMODITY",
             "index_column": "timestamp",
             "metadata": {
@@ -62,7 +62,7 @@
         },
         "US100.cash": {
             "db_symbol": "NAS100",
-            "table_name": "master_cfds_M1",
+            "table_name": "us100_cash_m1",
             "asset_class": "INDEX",
             "index_column": "timestamp",
             "metadata": {

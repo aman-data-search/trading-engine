@@ -81,7 +81,7 @@ import copy
 import json
 import math
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -233,14 +233,22 @@ def check_config_matches_manifest(config, manifest):
 # ---------------------------------------------------------------------------
 
 def _to_datetime(value):
-    """A timestamp value to a naive datetime."""
+    """A timestamp value to a naive UTC datetime.
+
+    Timezone-aware inputs are converted to UTC FIRST: stripping the tz
+    without converting keeps the session-timezone clock reading (e.g. a
+    PKT reading from DuckDB) and mislabels it as UTC, shifting every bar
+    by hours. Same bug class as the main.py line-317 fix (Stage 3).
+    """
     if isinstance(value, datetime):
-        return value.replace(tzinfo=None)
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
     ts = pd.to_datetime(value)
     if hasattr(ts, "to_pydatetime"):
         ts = ts.to_pydatetime()
     if isinstance(ts, datetime) and ts.tzinfo is not None:
-        ts = ts.replace(tzinfo=None)
+        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
     return ts
 
 
