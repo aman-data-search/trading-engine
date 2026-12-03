@@ -3,12 +3,13 @@ Module B: Core Multi-Asset Event-Driven Backtest Matrix Simulation Engine (V3.9 
 File Name: trading_engine.py
 Role: Accelerated JIT Vector Simulation Loop with Universal Vectorized Strategy Dispatch,
       Dual-Clock (UTC & US Eastern) Real-Time Coordination, Pre-Warmed Indicator Buffer Decoupling,
-      2D OHLCV Structure-of-Arrays (SoA) Buffer Pipelines, Market Liquidity Weekend Gate,
+      2D OHLC Structure-of-Arrays (SoA) Buffer Pipelines, Market Liquidity Weekend Gate,
       Early Session Close Intraday Auto-Flatten, Incremental Position-Preserving Margin Governance,
       Virtual Ring-Fencing, Dynamic Strategy Portfolio Construction, Institutional Mandate Risk Tier Governance,
       3-State Execution Circuit Breakers with Hysteresis, Clean State 1 Liquidations, and Upstream Sizing Scalers.
 Directives: Zero-Boilerplate, Verbatim Complete-File Rule, Multi-Core Parameter Isolation, Strict Separation of Concerns
 """
+import inspect
 import math
 import datetime
 from typing import Dict, List, Any, Optional, Tuple
@@ -18,7 +19,9 @@ from numba import njit
 
 # Import central JIT strategy dispatcher and metadata resolvers
 import strategy
-from strategy import evaluate_strategy_step, resolve_strategy_meta, resolve_strategy_intraday_flag
+from strategy import (evaluate_strategy_step, evaluate_strategy_step_levels,
+                      resolve_strategy_meta, resolve_strategy_intraday_flag,
+                      EXIT_SL, EXIT_TP, EXIT_TIME)
 from data_handler import StatefulStreamResampler
 from portfolio_allocator import (
     InverseVolatilityBudgeter, PortfolioGovernor, DifferentialResolver,
@@ -32,6 +35,185 @@ from execution_handler import (
     _numba_calc_m2m_equity, _numba_commit_trade, _numba_liquidate_all, unpack_trade_ledger
 )
 from core_interfaces import PortfolioStrategy, Strategy
+
+
+def _strategy_accepts_symbol(strategy_cls):
+    """True when the strategy class __init__ accepts a `symbol` keyword (Step 6)."""
+    try:
+        return "symbol" in inspect.signature(strategy_cls.__init__).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+# ==============================================================================
+# STAGE 3 (STEP 7) — LABELLED TRADE TRACKING (SECTIONS 3.5 / 3.6)
+# ==============================================================================
+# One labelled record per closed trade. Label codes match strategy.py:
+#   1 = SL, 2 = TP, 3 = TIME_EXIT (EXIT_SL / EXIT_TP / EXIT_TIME).
+# The label comes from the exit that fired first, as reported by the strategy's
+# evaluate_jit at the decision bar. A forced close (mandate liquidation,
+# early-close auto-flatten) with no strategy exit reason falls back to a
+# price-vs-levels comparison, and to TIME_EXIT when neither level was crossed.
+# labelled_log columns (12):
+#   0 trade_id, 1 asset_idx, 2 direction (+1 long / -1 short),
+#   3 entry_idx, 4 entry_price, 5 exit_idx, 6 exit_price,
+#   7 stop_loss, 8 take_profit, 9 label_code, 10 realized_pnl, 11 duration_bars
+
+
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _labelled_fallback_label(direction, fill_price, stop_loss, take_profit):
+    """Label a forced close by comparing the fill price with the stored levels."""
+    if stop_loss <= 0.0 or take_profit <= 0.0:
+        return EXIT_TIME
+    if direction > 0.0:
+        if fill_price <= stop_loss:
+            return EXIT_SL
+        if fill_price >= take_profit:
+            return EXIT_TP
+    else:
+        if fill_price >= stop_loss:
+            return EXIT_SL
+        if fill_price <= take_profit:
+            return EXIT_TP
+    return EXIT_TIME
+
+
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _labelled_emit_row(labelled_log, labelled_counter, trade_id, asset_idx,
+                       direction, entry_idx, entry_price, exit_idx, exit_price,
+                       stop_loss, take_profit, label_code, realized_pnl):
+    idx = labelled_counter[0]
+    if idx < labelled_log.shape[0]:
+        labelled_log[idx, 0] = float(trade_id)
+        labelled_log[idx, 1] = float(asset_idx)
+        labelled_log[idx, 2] = float(direction)
+        labelled_log[idx, 3] = float(entry_idx)
+        labelled_log[idx, 4] = float(entry_price)
+        labelled_log[idx, 5] = float(exit_idx)
+        labelled_log[idx, 6] = float(exit_price)
+        labelled_log[idx, 7] = float(stop_loss)
+        labelled_log[idx, 8] = float(take_profit)
+        labelled_log[idx, 9] = float(label_code)
+        labelled_log[idx, 10] = float(realized_pnl)
+        labelled_log[idx, 11] = float(exit_idx - entry_idx)
+        labelled_counter[0] = idx + 1
+
+
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _labelled_close_position(a, fill_price, pnl, bar_idx,
+                             pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                             pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             labelled_log, labelled_counter):
+    """Emit the labelled row for a tracked open position that just closed."""
+    if pos_trade_id[a] == 0:
+        return
+    if pos_exit_reason[a] != 0:
+        label_code = pos_exit_reason[a]
+    else:
+        label_code = _labelled_fallback_label(float(pos_direction[a]), fill_price,
+                                              pos_sl[a], pos_tp[a])
+    _labelled_emit_row(labelled_log, labelled_counter, pos_trade_id[a], a,
+                       float(pos_direction[a]), pos_entry_idx[a], pos_entry_price[a],
+                       bar_idx, fill_price, pos_sl[a], pos_tp[a], label_code,
+                       pos_partial_pnl[a] + pnl)
+    pos_trade_id[a] = 0
+    pos_direction[a] = 0
+    pos_entry_idx[a] = -1
+    pos_entry_price[a] = 0.0
+    pos_sl[a] = 0.0
+    pos_tp[a] = 0.0
+    pos_exit_reason[a] = 0
+    pos_partial_pnl[a] = 0.0
+
+
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _labelled_open_position(a, new_units, entry_price, bar_idx, pend_sl, pend_tp,
+                            pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                            pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl, next_trade_id):
+    """Assign a Trade_ID and store the entry levels for a newly opened position."""
+    tid = next_trade_id[0]
+    next_trade_id[0] = tid + 1
+    pos_trade_id[a] = tid
+    pos_direction[a] = 1 if new_units > 0.0 else -1
+    pos_entry_idx[a] = bar_idx
+    pos_entry_price[a] = entry_price
+    pos_sl[a] = pend_sl[a]
+    pos_tp[a] = pend_tp[a]
+    pos_exit_reason[a] = 0
+    pos_partial_pnl[a] = 0.0
+
+
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _labelled_track_fill(a, prev_units, new_units, fill_price, entry_price_after, pnl, bar_idx,
+                         pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                         pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                         pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id):
+    """Reconcile one _numba_commit_trade fill with the labelled-trade state."""
+    if abs(prev_units) < 1e-8 and abs(new_units) > 1e-8:
+        _labelled_open_position(a, new_units, entry_price_after, bar_idx, pend_sl, pend_tp,
+                                pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                                pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl, next_trade_id)
+    elif abs(prev_units) > 1e-8 and abs(new_units) < 1e-8:
+        _labelled_close_position(a, fill_price, pnl, bar_idx,
+                                 pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                                 pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                                 labelled_log, labelled_counter)
+    elif abs(prev_units) > 1e-8 and abs(new_units) > 1e-8:
+        if (prev_units > 0.0 and new_units < 0.0) or (prev_units < 0.0 and new_units > 0.0):
+            # Flip: close leg first (pnl is the close leg's PnL), then open.
+            _labelled_close_position(a, fill_price, pnl, bar_idx,
+                                     pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                                     pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                                     labelled_log, labelled_counter)
+            _labelled_open_position(a, new_units, entry_price_after, bar_idx, pend_sl, pend_tp,
+                                    pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                                    pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl, next_trade_id)
+        elif abs(new_units) < abs(prev_units):
+            # Scale-down: accumulate the realised PnL of the closed portion.
+            pos_partial_pnl[a] += pnl
+        elif abs(new_units) > abs(prev_units):
+            # Scale-up: entry price is the blended average from the fill.
+            pos_entry_price[a] = entry_price_after
+
+
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _labelled_commit_fill(a, price, target_units, positions, cash_arr, leverage, friction_rate,
+                          trade_ledger, trade_counter, bar_idx,
+                          pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                          pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                          pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id):
+    """One _numba_commit_trade fill reconciled with the labelled-trade state."""
+    prev_u = positions[a, 0]
+    tc_before = trade_counter[0]
+    fill_pnl = _numba_commit_trade(a, price, target_units, positions, cash_arr, leverage,
+                                   friction_rate, trade_ledger, trade_counter, bar_idx)
+    fill_price = trade_ledger[tc_before, 3] if trade_counter[0] > tc_before else 0.0
+    _labelled_track_fill(a, prev_u, positions[a, 0], fill_price, positions[a, 1],
+                         fill_pnl, bar_idx,
+                         pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                         pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                         pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id)
+    return fill_pnl
+
+
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _labelled_liquidate_all(positions, prices, cash_arr, friction_rate,
+                            trade_ledger, trade_counter, bar_idx,
+                            pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                            pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                            pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id):
+    """Mandate liquidation through the tracked fill path (leverage 1.0, as in
+    _numba_liquidate_all, which is irrelevant for a pure close)."""
+    n = positions.shape[0]
+    for a in range(n):
+        if abs(positions[a, 0]) > 1e-8:
+            p = prices[a]
+            if p > 0.0 and not np.isnan(p):
+                _labelled_commit_fill(a, p, 0.0, positions, cash_arr, 1.0, friction_rate,
+                                      trade_ledger, trade_counter, bar_idx,
+                                      pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                                      pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                                      pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id)
 
 
 # ==============================================================================
@@ -61,11 +243,13 @@ def _fast_single_strategy_kernel(
     out_mandate_state: np.ndarray,
     trade_ledger: np.ndarray,
     trade_counter: np.ndarray,
+    labelled_log: np.ndarray,
+    labelled_counter: np.ndarray,
     is_intraday: bool = True
 ):
     """
     High-speed JIT event loop for Single-Strategy evaluation with Institutional Mandate Governance.
-    Employs 2D OHLCV Structure-of-Arrays (SoA) memory buffers, tracks peak equity, evaluates active
+    Employs 2D OHLC Structure-of-Arrays (SoA) memory buffers, tracks peak equity, evaluates active
     drawdowns against tier limits, applies clean State 1 emergency flat liquidations, enforces recovery hysteresis,
     feeds dual UTC/ET clocks, flushes partial boundary bars, auto-flattens intraday positions on early session
     closes (>= 30m illiquidity), and protects existing positions via incremental margin governance.
@@ -83,10 +267,23 @@ def _fast_single_strategy_kernel(
     position_state_arr = np.zeros(num_assets, dtype=np.int64)
     inactive_mins = np.zeros(num_assets, dtype=np.int64)
 
+    # Stage 3 (Step 7): labelled-trade tracking state, one entry per asset.
+    pos_trade_id = np.zeros(num_assets, dtype=np.int64)
+    pos_direction = np.zeros(num_assets, dtype=np.int64)
+    pos_entry_idx = np.full(num_assets, -1, dtype=np.int64)
+    pos_entry_price = np.zeros(num_assets, dtype=np.float64)
+    pos_sl = np.zeros(num_assets, dtype=np.float64)
+    pos_tp = np.zeros(num_assets, dtype=np.float64)
+    pos_exit_reason = np.zeros(num_assets, dtype=np.int64)
+    pos_partial_pnl = np.zeros(num_assets, dtype=np.float64)
+    pend_sl = np.zeros(num_assets, dtype=np.float64)
+    pend_tp = np.zeros(num_assets, dtype=np.float64)
+    next_trade_id = np.array([1], dtype=np.int64)
+
     buf_size = 256 if strat_window < 256 else strat_window * 2
 
-    # 2D OHLCV Buffer: [num_assets, buf_size, 5] -> 0: Open, 1: High, 2: Low, 3: Close, 4: Volume
-    candle_buf = np.zeros((num_assets, buf_size, 5), dtype=np.float64)
+    # 2D OHLC Buffer: [num_assets, buf_size, 4] -> 0: Open, 1: High, 2: Low, 3: Close (Section 3.9, no volume)
+    candle_buf = np.zeros((num_assets, buf_size, 4), dtype=np.float64)
     candle_counts = np.zeros(num_assets, dtype=np.int64)
 
     # Accumulator buffers for inter-boundary tick aggregation (Deterministic Sentinels)
@@ -94,7 +291,6 @@ def _fast_single_strategy_kernel(
     acc_high = np.full(num_assets, -1e18, dtype=np.float64)
     acc_low = np.full(num_assets, 1e18, dtype=np.float64)
     acc_close = np.zeros(num_assets, dtype=np.float64)
-    acc_volume = np.zeros(num_assets, dtype=np.float64)
 
     # Institutional Mandate Parameters: [0: enabled, 1: scale_factor, 2: max_dd_limit, 3: warning_ratio, 4: target_vol, 5: recovery_ratio]
     mandate_enabled = (mandate_params[0] > 0.5)
@@ -137,10 +333,13 @@ def _fast_single_strategy_kernel(
                         open_val = data_matrix[i, close_col]
 
                     if open_val > 0.0 and not np.isnan(open_val):
-                        _numba_commit_trade(
+                        _labelled_commit_fill(
                             a, open_val, pending_orders[a],
                             positions, cash_arr, leverage, friction_rate,
-                            trade_ledger, trade_counter, i
+                            trade_ledger, trade_counter, i,
+                            pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                            pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                            pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id
                         )
                         has_pending[a] = False
 
@@ -150,8 +349,7 @@ def _fast_single_strategy_kernel(
             high_col = asset_col_indices[a, 1]
             low_col = asset_col_indices[a, 2]
             close_col = asset_col_indices[a, 3]
-            vol_col = asset_col_indices[a, 4]
-            liquid_col = asset_col_indices[a, 6]
+            liquid_col = asset_col_indices[a, 5]
 
             is_liquid = True
             if liquid_col != -1:
@@ -165,7 +363,6 @@ def _fast_single_strategy_kernel(
                     op = data_matrix[i, open_col] if open_col != -1 else cp
                     hp = data_matrix[i, high_col] if high_col != -1 else cp
                     lp = data_matrix[i, low_col] if low_col != -1 else cp
-                    vp = data_matrix[i, vol_col] if vol_col != -1 else 0.0
 
                     if acc_open[a] < 0.0 and not np.isnan(op) and op > 0.0:
                         acc_open[a] = op
@@ -174,7 +371,6 @@ def _fast_single_strategy_kernel(
                     if lp < acc_low[a]:
                         acc_low[a] = lp
                     acc_close[a] = cp
-                    acc_volume[a] += vp
 
             if is_liquid:
                 inactive_mins[a] = 0
@@ -185,10 +381,13 @@ def _fast_single_strategy_kernel(
             if is_active and not is_frozen and is_intraday and inactive_mins[a] >= 30:
                 if abs(positions[a, 0]) > 1e-8 or (has_pending[a] and abs(pending_orders[a]) > 1e-8):
                     if abs(positions[a, 0]) > 1e-8 and current_prices[a] > 0.0 and not np.isnan(current_prices[a]):
-                        _numba_commit_trade(
+                        _labelled_commit_fill(
                             a, current_prices[a], 0.0,
                             positions, cash_arr, leverage, friction_rate,
-                            trade_ledger, trade_counter, i
+                            trade_ledger, trade_counter, i,
+                            pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                            pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                            pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id
                         )
                     has_pending[a] = False
                     pending_orders[a] = 0.0
@@ -208,12 +407,20 @@ def _fast_single_strategy_kernel(
                     curr_mandate_state = 2
                     if not is_frozen:
                         is_frozen = True
-                        _numba_liquidate_all(positions, current_prices, cash_arr, friction_rate, trade_ledger, trade_counter, i)
+                        _labelled_liquidate_all(positions, current_prices, cash_arr, friction_rate,
+                                                trade_ledger, trade_counter, i,
+                                                pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                                                pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                                                pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id)
                         has_pending[:] = False
                         pending_orders[:] = 0.0
                 elif curr_mandate_state == 0 and current_dd <= warning_threshold:
                     curr_mandate_state = 1
-                    _numba_liquidate_all(positions, current_prices, cash_arr, friction_rate, trade_ledger, trade_counter, i)
+                    _labelled_liquidate_all(positions, current_prices, cash_arr, friction_rate,
+                                            trade_ledger, trade_counter, i,
+                                            pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
+                                            pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                                            pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id)
                     has_pending[:] = False
                     pending_orders[:] = 0.0
                 elif curr_mandate_state == 1 and current_dd >= recovery_threshold:
@@ -228,7 +435,7 @@ def _fast_single_strategy_kernel(
             for a in range(num_assets):
                 # Flush any accumulated candle on timeframe boundary even if exact boundary minute is illiquid
                 if acc_open[a] > 0.0:
-                    atr_col = asset_col_indices[a, 5]
+                    atr_col = asset_col_indices[a, 4]
                     atr_val = data_matrix[i, atr_col] if atr_col != -1 else 0.0
 
                     c_idx = candle_counts[a] % buf_size
@@ -236,7 +443,6 @@ def _fast_single_strategy_kernel(
                     candle_buf[a, c_idx, 1] = acc_high[a]
                     candle_buf[a, c_idx, 2] = acc_low[a]
                     candle_buf[a, c_idx, 3] = acc_close[a]
-                    candle_buf[a, c_idx, 4] = acc_volume[a]
                     candle_counts[a] += 1
                     vol_array[a] = _calculate_asset_volatility_jit(acc_close[a], atr_val, vol_floor)
 
@@ -245,7 +451,6 @@ def _fast_single_strategy_kernel(
                     acc_high[a] = -1e18
                     acc_low[a] = 1e18
                     acc_close[a] = 0.0
-                    acc_volume[a] = 0.0
 
             if is_active and not is_frozen and curr_eq > 0.0:
                 weights = _compute_inverse_vol_weights_jit(vol_array, vol_floor, max_weight)
@@ -254,7 +459,7 @@ def _fast_single_strategy_kernel(
 
                 raw_targets = np.zeros(num_assets, dtype=np.float64)
                 for a in range(num_assets):
-                    liquid_col = asset_col_indices[a, 6]
+                    liquid_col = asset_col_indices[a, 5]
                     is_liquid = True
                     if liquid_col != -1:
                         is_liquid = (data_matrix[i, liquid_col] > 0.5)
@@ -262,14 +467,13 @@ def _fast_single_strategy_kernel(
                     has_open_pos = abs(positions[a, 0]) > 1e-8
 
                     if (is_liquid or has_open_pos) and candle_counts[a] >= strat_window:
-                        ohlcv_w = np.empty((strat_window, 5), dtype=np.float64)
+                        ohlc_w = np.empty((strat_window, 4), dtype=np.float64)
                         for k in range(strat_window):
                             pos_k = (candle_counts[a] - strat_window + k) % buf_size
-                            ohlcv_w[k, 0] = candle_buf[a, pos_k, 0]
-                            ohlcv_w[k, 1] = candle_buf[a, pos_k, 1]
-                            ohlcv_w[k, 2] = candle_buf[a, pos_k, 2]
-                            ohlcv_w[k, 3] = candle_buf[a, pos_k, 3]
-                            ohlcv_w[k, 4] = candle_buf[a, pos_k, 4]
+                            ohlc_w[k, 0] = candle_buf[a, pos_k, 0]
+                            ohlc_w[k, 1] = candle_buf[a, pos_k, 1]
+                            ohlc_w[k, 2] = candle_buf[a, pos_k, 2]
+                            ohlc_w[k, 3] = candle_buf[a, pos_k, 3]
 
                         allocated_b = weights[a] * effective_cap
                         close_p = current_prices[a]
@@ -279,10 +483,24 @@ def _fast_single_strategy_kernel(
                         minute_et = et_minutes[i]
                         day_et = et_days[i]
 
-                        new_state, target_u = evaluate_strategy_step(
-                            strat_type, close_p, ohlcv_w, position_state_arr[a], curr_u,
+                        new_state, target_u, exit_reason, eval_sl, eval_tp = evaluate_strategy_step_levels(
+                            strat_type, close_p, ohlc_w, position_state_arr[a], curr_u,
                             allocated_b, strat_params, minute_utc, day_utc, minute_et, day_et
                         )
+
+                        # Stage 3 (Step 7): capture the levels set at entry and
+                        # the exit reason for the labelled trade log.
+                        if abs(target_u) > 1e-8 and abs(curr_u) < 1e-8:
+                            pend_sl[a] = eval_sl
+                            pend_tp[a] = eval_tp
+                        elif abs(target_u) < 1e-8 and abs(curr_u) > 1e-8:
+                            if exit_reason != 0:
+                                pos_exit_reason[a] = exit_reason
+                        elif abs(target_u) > 1e-8 and abs(curr_u) > 1e-8 and (target_u * curr_u) < 0.0:
+                            if exit_reason != 0:
+                                pos_exit_reason[a] = exit_reason
+                            pend_sl[a] = eval_sl
+                            pend_tp[a] = eval_tp
 
                         # When illiquid with an open position, allow reductions/exits (e.g., time-stops) but block new entries/scale-ups
                         if not is_liquid and has_open_pos:
@@ -351,7 +569,7 @@ def _fast_multi_strategy_kernel(
 ):
     """
     Bare-Metal Compiled High-Speed JIT Multi-Strategy Kernel (V3.9).
-    Employs 2D OHLCV Structure-of-Arrays (SoA) memory buffers, decouples multi-strategy indicator warmups,
+    Employs 2D OHLC Structure-of-Arrays (SoA) memory buffers, decouples multi-strategy indicator warmups,
     coordinates simultaneous dual UTC/ET clocks, flushes partial boundary bars, auto-flattens intraday
     strategies on early session closes (>= 30m illiquidity), protects existing positions via incremental
     margin governance, enforces institutional mandate exposure scaling with clean State 1 flat liquidations,
@@ -390,8 +608,8 @@ def _fast_multi_strategy_kernel(
             max_win = strat_windows[s]
     buf_size = 256 if max_win < 256 else max_win * 2
 
-    # 2D OHLCV Buffer: [num_strats, num_assets, buf_size, 5] -> 0: Open, 1: High, 2: Low, 3: Close, 4: Volume
-    candle_buf = np.zeros((num_strats, num_assets, buf_size, 5), dtype=np.float64)
+    # 2D OHLC Buffer: [num_strats, num_assets, buf_size, 4] -> 0: Open, 1: High, 2: Low, 3: Close (Section 3.9, no volume)
+    candle_buf = np.zeros((num_strats, num_assets, buf_size, 4), dtype=np.float64)
     candle_counts = np.zeros((num_strats, num_assets), dtype=np.int64)
 
     # Accumulators per strategy and asset (Deterministic Sentinels)
@@ -399,7 +617,6 @@ def _fast_multi_strategy_kernel(
     acc_high = np.full((num_strats, num_assets), -1e18, dtype=np.float64)
     acc_low = np.full((num_strats, num_assets), 1e18, dtype=np.float64)
     acc_close = np.zeros((num_strats, num_assets), dtype=np.float64)
-    acc_volume = np.zeros((num_strats, num_assets), dtype=np.float64)
 
     strat_active_budgets = np.zeros(num_strats, dtype=np.float64)
     for s in range(num_strats):
@@ -461,8 +678,7 @@ def _fast_multi_strategy_kernel(
             high_col = asset_col_indices[a, 1]
             low_col = asset_col_indices[a, 2]
             close_col = asset_col_indices[a, 3]
-            vol_col = asset_col_indices[a, 4]
-            liquid_col = asset_col_indices[a, 6]
+            liquid_col = asset_col_indices[a, 5]
 
             is_liquid = True
             if liquid_col != -1:
@@ -472,7 +688,6 @@ def _fast_multi_strategy_kernel(
             cp = data_matrix[i, close_col] if close_col != -1 else np.nan
             hp = data_matrix[i, high_col] if high_col != -1 else cp
             lp = data_matrix[i, low_col] if low_col != -1 else cp
-            vp = data_matrix[i, vol_col] if vol_col != -1 else 0.0
 
             if not np.isnan(op) and op > 0.0:
                 current_open_prices[a] = op
@@ -494,7 +709,6 @@ def _fast_multi_strategy_kernel(
                             if lp < acc_low[s, a]:
                                 acc_low[s, a] = lp
                             acc_close[s, a] = cp
-                            acc_volume[s, a] += vp
 
             if is_liquid:
                 inactive_mins[a] = 0
@@ -729,7 +943,7 @@ def _fast_multi_strategy_kernel(
                     if strat_asset_masks[s, a]:
                         # Flush any accumulated candle on timeframe boundary even if exact boundary minute is illiquid
                         if acc_open[s, a] > 0.0:
-                            atr_col = asset_col_indices[a, 5]
+                            atr_col = asset_col_indices[a, 4]
                             atr_v = data_matrix[i, atr_col] if atr_col != -1 else 0.0
 
                             c_idx = candle_counts[s, a] % buf_size
@@ -737,7 +951,6 @@ def _fast_multi_strategy_kernel(
                             candle_buf[s, a, c_idx, 1] = acc_high[s, a]
                             candle_buf[s, a, c_idx, 2] = acc_low[s, a]
                             candle_buf[s, a, c_idx, 3] = acc_close[s, a]
-                            candle_buf[s, a, c_idx, 4] = acc_volume[s, a]
                             candle_counts[s, a] += 1
                             vols_s[a] = _calculate_asset_volatility_jit(acc_close[s, a], atr_v, vol_floor)
 
@@ -746,7 +959,6 @@ def _fast_multi_strategy_kernel(
                             acc_high[s, a] = -1e18
                             acc_low[s, a] = 1e18
                             acc_close[s, a] = 0.0
-                            acc_volume[s, a] = 0.0
 
                 if (is_active or is_spc_virtual_warmup) and not is_frozen and (curr_eq > 0.0 or is_spc_virtual_warmup):
                     mandate_multiplier = 0.50 if (mandate_enabled and curr_mandate_state == 1) else 1.0
@@ -781,7 +993,7 @@ def _fast_multi_strategy_kernel(
 
                     for a in range(num_assets):
                         if strat_asset_masks[s, a]:
-                            liquid_col = asset_col_indices[a, 6]
+                            liquid_col = asset_col_indices[a, 5]
                             is_liquid = True
                             if liquid_col != -1:
                                 is_liquid = (data_matrix[i, liquid_col] > 0.5)
@@ -789,14 +1001,13 @@ def _fast_multi_strategy_kernel(
                             has_open_vpos = abs(virtual_positions[s, a, 0]) > 1e-8
 
                             if (is_liquid or has_open_vpos) and candle_counts[s, a] >= s_window:
-                                ohlcv_w = np.empty((s_window, 5), dtype=np.float64)
+                                ohlc_w = np.empty((s_window, 4), dtype=np.float64)
                                 for k in range(s_window):
                                     pos_k = (candle_counts[s, a] - s_window + k) % buf_size
-                                    ohlcv_w[k, 0] = candle_buf[s, a, pos_k, 0]
-                                    ohlcv_w[k, 1] = candle_buf[s, a, pos_k, 1]
-                                    ohlcv_w[k, 2] = candle_buf[s, a, pos_k, 2]
-                                    ohlcv_w[k, 3] = candle_buf[s, a, pos_k, 3]
-                                    ohlcv_w[k, 4] = candle_buf[s, a, pos_k, 4]
+                                    ohlc_w[k, 0] = candle_buf[s, a, pos_k, 0]
+                                    ohlc_w[k, 1] = candle_buf[s, a, pos_k, 1]
+                                    ohlc_w[k, 2] = candle_buf[s, a, pos_k, 2]
+                                    ohlc_w[k, 3] = candle_buf[s, a, pos_k, 3]
 
                                 allocated_b = weights_s[a] * effective_cap_s
                                 close_p = current_close_prices[a]
@@ -807,7 +1018,7 @@ def _fast_multi_strategy_kernel(
                                 day_et = et_days[i]
 
                                 new_state, target_u = evaluate_strategy_step(
-                                    s_type, close_p, ohlcv_w, position_state_matrix[s, a], curr_u,
+                                    s_type, close_p, ohlc_w, position_state_matrix[s, a], curr_u,
                                     allocated_b, s_params, minute_utc, day_utc, minute_et, day_et
                                 )
 
@@ -1077,7 +1288,7 @@ class CentralPortfolioEngine:
     """
     Central Event-Driven Portfolio Simulation Engine (V3.9 Bare-Metal JIT Core).
     Supports Single-Strategy Fast-Path JIT and Hierarchical Multi-Strategy Portfolios with
-    2D OHLCV ring buffers, pre-warmed indicator buffer isolation, dual-clock coordinate distribution,
+    2D OHLC ring buffers, pre-warmed indicator buffer isolation, dual-clock coordinate distribution,
     strict execution boundary gating, early session close auto-flattening, incremental margin governance,
     clean State 1 emergency flat liquidations, recovery hysteresis, and institutional investor risk mandate governance.
     """
@@ -1159,6 +1370,9 @@ class CentralPortfolioEngine:
         self.equity_curve_records = pd.DataFrame()
         self.strategy_equity_curves: Dict[str, pd.Series] = {}
         self.strategy_nav_curves: Dict[str, pd.Series] = {}
+        # Stage 3 (Step 7): one labelled-trade dict per closed trade (Step 8 schema).
+        self.labelled_trades: List[Dict[str, Any]] = []
+        self.single_strategy_id = ""
 
         if self.is_portfolio_mode:
             self._init_multi_strategy_containers(target_assets)
@@ -1177,13 +1391,21 @@ class CentralPortfolioEngine:
         self.single_strat_type, self.single_lookback, self.single_param_vector = resolve_strategy_meta(
             self.active_strategy_class, self.active_params
         )
+        self.single_strategy_id = getattr(self.active_strategy_class, "__name__", str(self.active_strategy_class))
 
         if self.is_portfolio_strategy:
             self.portfolio_strategy = self.active_strategy_class(**self.active_params)
             self.strategies = {}
         else:
             self.portfolio_strategy = None
-            self.strategies = {symbol: self.active_strategy_class(**self.active_params) for symbol in self.target_assets}
+            self.strategies = {}
+            for symbol in self.target_assets:
+                # Stage 3 (Step 7): pass the symbol so the strategy resolves
+                # its point value / lot step from instruments.json (Step 6).
+                params = dict(self.active_params)
+                if _strategy_accepts_symbol(self.active_strategy_class):
+                    params["symbol"] = symbol
+                self.strategies[symbol] = self.active_strategy_class(**params)
 
         self.resamplers = {symbol: StatefulStreamResampler(target_timeframe=self.timeframe) for symbol in self.target_assets}
 
@@ -1254,7 +1476,13 @@ class CentralPortfolioEngine:
             if issubclass(strat_cls, PortfolioStrategy):
                 self.strat_instances[s_id] = strat_cls(**s_params_override)
             else:
-                self.strat_instances[s_id] = {sym: strat_cls(**s_params_override) for sym in s_assets}
+                inst_dict = {}
+                for sym in s_assets:
+                    s_params = dict(s_params_override)
+                    if _strategy_accepts_symbol(strat_cls):
+                        s_params["symbol"] = sym
+                    inst_dict[sym] = strat_cls(**s_params)
+                self.strat_instances[s_id] = inst_dict
 
             for sym in s_assets:
                 self.resamplers[(s_id, sym)] = StatefulStreamResampler(target_timeframe=s_tf)
@@ -1290,16 +1518,17 @@ class CentralPortfolioEngine:
             self.out_per_strat_eq = {}
             self.out_per_strat_nav = {}
 
-        self.asset_col_indices = np.full((len(self.target_assets), 7), -1, dtype=np.int64)
+        # Stage 3 (Step 7): 6 columns, OHLC + timestamp only (Section 3.9).
+        # 0 open, 1 high, 2 low, 3 close, 4 ATR, 5 Is_Liquid. No volume column.
+        self.asset_col_indices = np.full((len(self.target_assets), 6), -1, dtype=np.int64)
         for idx, symbol in enumerate(self.target_assets):
             if f"{symbol}_close" in self.col_names:
                 self.asset_col_indices[idx, 0] = self.col_names.index(f"{symbol}_open") if f"{symbol}_open" in self.col_names else -1
                 self.asset_col_indices[idx, 1] = self.col_names.index(f"{symbol}_high") if f"{symbol}_high" in self.col_names else -1
                 self.asset_col_indices[idx, 2] = self.col_names.index(f"{symbol}_low") if f"{symbol}_low" in self.col_names else -1
                 self.asset_col_indices[idx, 3] = self.col_names.index(f"{symbol}_close")
-                self.asset_col_indices[idx, 4] = self.col_names.index(f"{symbol}_volume") if f"{symbol}_volume" in self.col_names else -1
-                self.asset_col_indices[idx, 5] = self.col_names.index(f"{symbol}_ATR") if f"{symbol}_ATR" in self.col_names else -1
-                self.asset_col_indices[idx, 6] = self.col_names.index(f"{symbol}_Is_Liquid") if f"{symbol}_Is_Liquid" in self.col_names else -1
+                self.asset_col_indices[idx, 4] = self.col_names.index(f"{symbol}_ATR") if f"{symbol}_ATR" in self.col_names else -1
+                self.asset_col_indices[idx, 5] = self.col_names.index(f"{symbol}_Is_Liquid") if f"{symbol}_Is_Liquid" in self.col_names else -1
 
         self.has_combined_bench = 'Combined_Benchmark' in self.col_names
         if self.has_combined_bench:
@@ -1359,6 +1588,32 @@ class CentralPortfolioEngine:
     # HIGH-SPEED JIT EXECUTION DISPATCHERS
     # ==========================================================================
 
+    def _convert_labelled_log(self, labelled_log: np.ndarray, n_rows: int) -> List[Dict[str, Any]]:
+        """Convert the JIT kernel's labelled rows to labelled-trade dicts (Step 8 schema)."""
+        label_map = {1: "SL", 2: "TP", 3: "TIME_EXIT"}
+        records = []
+        for r in range(min(n_rows, labelled_log.shape[0])):
+            row = labelled_log[r]
+            exit_date = self.timestamps[int(row[5])]
+            if self.warmup_end_date is not None and exit_date < self.warmup_end_date:
+                continue
+            records.append({
+                "Trade_ID": int(row[0]),
+                "Strategy_ID": self.single_strategy_id,
+                "Symbol": self.target_assets[int(row[1])],
+                "direction": "LONG" if row[2] > 0 else "SHORT",
+                "Entry_Date": self.timestamps[int(row[3])],
+                "Entry_Price": float(row[4]),
+                "Exit_Date": exit_date,
+                "Exit_Price": float(row[6]),
+                "Stop_Loss": float(row[7]),
+                "Take_Profit": float(row[8]),
+                "Label": label_map.get(int(row[9]), "TIME_EXIT"),
+                "Realized_PnL": float(row[10]),
+                "duration": int(row[11]),
+            })
+        return records
+
     def _run_single_strategy_jit(self, strat_type: int):
         initial_cash = float(self.broker.cash)
         leverage = float(self.broker.leverage)
@@ -1373,6 +1628,10 @@ class CentralPortfolioEngine:
         max_trades = 200000
         trade_ledger = np.zeros((max_trades, 8), dtype=np.float64)
         trade_counter = np.zeros(1, dtype=np.int64)
+
+        # Stage 3 (Step 7): one labelled row per closed trade (12 columns).
+        labelled_log = np.zeros((max_trades, 12), dtype=np.float64)
+        labelled_counter = np.zeros(1, dtype=np.int64)
 
         _fast_single_strategy_kernel(
             data_matrix=self.raw_data_matrix,
@@ -1396,8 +1655,12 @@ class CentralPortfolioEngine:
             out_mandate_state=self.out_mandate_state,
             trade_ledger=trade_ledger,
             trade_counter=trade_counter,
+            labelled_log=labelled_log,
+            labelled_counter=labelled_counter,
             is_intraday=self.single_is_intraday
         )
+
+        self.labelled_trades = self._convert_labelled_log(labelled_log, int(labelled_counter[0]))
 
         unpacked_trades = unpack_trade_ledger(trade_ledger, int(trade_counter[0]), self.timestamps, self.target_assets)
         if self.warmup_end_date:
@@ -1601,6 +1864,90 @@ class CentralPortfolioEngine:
         warning_thresh = self.max_peak_drawdown_limit * self.warning_drawdown_ratio
         recovery_thresh = warning_thresh * (1.0 - self.recovery_drawdown_ratio)
 
+        # Stage 3 (Step 7): labelled-trade tracking for the Python fallback loop.
+        self.labelled_trades = []
+        _next_trade_id = [1]
+        _open_trades: Dict[str, Dict[str, Any]] = {}
+        _pend_levels: Dict[str, Tuple[float, float]] = {}
+
+        def _fallback_label_py(direction, fill_price, stop_loss, take_profit):
+            if stop_loss <= 0.0 or take_profit <= 0.0:
+                return "TIME_EXIT"
+            if direction == "LONG":
+                if fill_price <= stop_loss:
+                    return "SL"
+                if fill_price >= take_profit:
+                    return "TP"
+            else:
+                if fill_price >= stop_loss:
+                    return "SL"
+                if fill_price <= take_profit:
+                    return "TP"
+            return "TIME_EXIT"
+
+        def _close_open_trade_py(symbol, close_row, bar_idx):
+            rec = _open_trades.pop(symbol, None)
+            if rec is None or close_row is None:
+                return
+            if self.warmup_end_date is not None and self.timestamps[bar_idx] < self.warmup_end_date:
+                return
+            label = rec["exit_reason"] or _fallback_label_py(
+                rec["direction"], float(close_row["Fill_Price"]), rec["stop_loss"], rec["take_profit"])
+            self.labelled_trades.append({
+                "Trade_ID": rec["trade_id"], "Strategy_ID": self.single_strategy_id,
+                "Symbol": symbol, "direction": rec["direction"],
+                "Entry_Date": self.timestamps[rec["entry_idx"]], "Entry_Price": rec["entry_price"],
+                "Exit_Date": self.timestamps[bar_idx], "Exit_Price": float(close_row["Fill_Price"]),
+                "Stop_Loss": rec["stop_loss"], "Take_Profit": rec["take_profit"],
+                "Label": label, "Realized_PnL": rec["partial_pnl"] + float(close_row["Realized_PnL"]),
+                "duration": bar_idx - rec["entry_idx"],
+            })
+
+        def _track_fill_py(symbol, price, target_units, date, bar_idx):
+            """Execute one broker order and reconcile it with the labelled log."""
+            prev_pos = self.broker.positions.get(symbol, {})
+            prev_units = float(prev_pos.get("units", 0.0))
+            ledger_before = len(self.broker.trade_ledger)
+            result = self.broker.execute_order(symbol=symbol, signal=1, price=price, target_units=target_units, is_liquid=True, date=date)
+            new_pos = self.broker.positions.get(symbol, {})
+            new_units = float(new_pos.get("units", 0.0))
+            new_entry = float(new_pos.get("sim_entry_price", 0.0))
+            new_rows = self.broker.trade_ledger[ledger_before:]
+            close_row = next((rw for rw in new_rows if rw.get("Action") in ("SELL_TO_CLOSE", "BUY_TO_COVER")), None)
+            open_row = next((rw for rw in new_rows if rw.get("Action") in ("BUY_TO_OPEN", "SELL_TO_OPEN")), None)
+            scale_row = next((rw for rw in new_rows if rw.get("Action") in ("SELL_SCALE_DOWN", "BUY_SCALE_DOWN")), None)
+            if abs(prev_units) < 1e-8 and abs(new_units) > 1e-8:
+                sl, tp = _pend_levels.get(symbol, (0.0, 0.0))
+                tid = _next_trade_id[0]
+                _next_trade_id[0] = tid + 1
+                _open_trades[symbol] = {
+                    "trade_id": tid, "direction": "LONG" if new_units > 0.0 else "SHORT",
+                    "entry_idx": bar_idx, "entry_price": new_entry,
+                    "stop_loss": sl, "take_profit": tp,
+                    "exit_reason": None, "partial_pnl": 0.0,
+                }
+            elif abs(prev_units) > 1e-8 and abs(new_units) < 1e-8:
+                _close_open_trade_py(symbol, close_row, bar_idx)
+            elif abs(prev_units) > 1e-8 and abs(new_units) > 1e-8:
+                if (prev_units > 0.0 and new_units < 0.0) or (prev_units < 0.0 and new_units > 0.0):
+                    _close_open_trade_py(symbol, close_row, bar_idx)
+                    sl, tp = _pend_levels.get(symbol, (0.0, 0.0))
+                    tid = _next_trade_id[0]
+                    _next_trade_id[0] = tid + 1
+                    _open_trades[symbol] = {
+                        "trade_id": tid, "direction": "LONG" if new_units > 0.0 else "SHORT",
+                        "entry_idx": bar_idx, "entry_price": new_entry,
+                        "stop_loss": sl, "take_profit": tp,
+                        "exit_reason": None, "partial_pnl": 0.0,
+                    }
+                elif abs(new_units) < abs(prev_units):
+                    if symbol in _open_trades and scale_row is not None:
+                        _open_trades[symbol]["partial_pnl"] += float(scale_row["Realized_PnL"])
+                elif abs(new_units) > abs(prev_units):
+                    if symbol in _open_trades:
+                        _open_trades[symbol]["entry_price"] = new_entry
+            return result
+
         for i in range(self.n_intervals):
             timestamp = self.timestamps[i]
             row_vector = self.raw_data_matrix[i]
@@ -1637,9 +1984,7 @@ class CentralPortfolioEngine:
                         still_pending[symbol] = target_units
                         continue
 
-                    self.broker.execute_order(
-                        symbol=symbol, signal=1, price=open_val, target_units=target_units, is_liquid=True, date=str(timestamp)
-                    )
+                    _track_fill_py(symbol, open_val, target_units, str(timestamp), i)
                 pending_orders = still_pending
 
             # Accumulate liquid ticks and check early session close auto-flatten
@@ -1651,7 +1996,7 @@ class CentralPortfolioEngine:
                 if np.isnan(close_price) or close_price <= 0.0:
                     continue
 
-                liquid_col = self.asset_col_indices[a_idx, 6]
+                liquid_col = self.asset_col_indices[a_idx, 5]
                 is_liquid = (row_vector[liquid_col] > 0.5) if liquid_col != -1 else True
 
                 if is_liquid:
@@ -1659,12 +2004,9 @@ class CentralPortfolioEngine:
                     open_col = self.asset_col_indices[a_idx, 0]
                     high_col = self.asset_col_indices[a_idx, 1]
                     low_col = self.asset_col_indices[a_idx, 2]
-                    vol_col = self.asset_col_indices[a_idx, 4]
-
                     m1_open = row_vector[open_col] if open_col != -1 else close_price
                     m1_high = row_vector[high_col] if high_col != -1 else close_price
                     m1_low = row_vector[low_col] if low_col != -1 else close_price
-                    m1_volume = row_vector[vol_col] if vol_col != -1 else 0.0
 
                     resampler = self.resamplers[symbol]
                     if resampler.current_open is None:
@@ -1672,7 +2014,6 @@ class CentralPortfolioEngine:
                     resampler.current_high = max(resampler.current_high, m1_high)
                     resampler.current_low = min(resampler.current_low, m1_low)
                     resampler.current_close = close_price
-                    resampler.current_volume += m1_volume
                 else:
                     inactive_mins[symbol] += step_mins
 
@@ -1680,10 +2021,7 @@ class CentralPortfolioEngine:
                     curr_pos_u = self.broker.positions.get(symbol, {}).get('units', 0.0)
                     if abs(curr_pos_u) > 1e-8 or abs(pending_orders.get(symbol, 0.0)) > 1e-8:
                         if abs(curr_pos_u) > 1e-8 and symbol in current_prices:
-                            self.broker.execute_order(
-                                symbol=symbol, signal=1, price=current_prices[symbol],
-                                target_units=0.0, is_liquid=True, date=str(timestamp)
-                            )
+                            _track_fill_py(symbol, current_prices[symbol], 0.0, str(timestamp), i)
                         pending_orders.pop(symbol, None)
                         if not self.is_portfolio_strategy and symbol in self.strategies:
                             inst = self.strategies[symbol]
@@ -1711,14 +2049,14 @@ class CentralPortfolioEngine:
                             for sym, pos in list(self.broker.positions.items()):
                                 if abs(pos.get('units', 0.0)) > 1e-8:
                                     p_now = current_prices.get(sym, pos.get('sim_entry_price', 0.0))
-                                    self.broker.execute_order(sym, 1, p_now, target_units=0.0, is_liquid=True, date=str(timestamp))
+                                    _track_fill_py(sym, p_now, 0.0, str(timestamp), i)
                             pending_orders.clear()
                     elif curr_mandate_state == 0 and current_dd <= warning_thresh:
                         curr_mandate_state = 1
                         for sym, pos in list(self.broker.positions.items()):
                             if abs(pos.get('units', 0.0)) > 1e-8:
                                 p_now = current_prices.get(sym, pos.get('sim_entry_price', 0.0))
-                                self.broker.execute_order(sym, 1, p_now, target_units=0.0, is_liquid=True, date=str(timestamp))
+                                _track_fill_py(sym, p_now, 0.0, str(timestamp), i)
                         pending_orders.clear()
                     elif curr_mandate_state == 1 and current_dd >= recovery_thresh:
                         curr_mandate_state = 0
@@ -1732,9 +2070,9 @@ class CentralPortfolioEngine:
             if is_boundary:
                 for a_idx, symbol in enumerate(self.target_assets):
                     resampler = self.resamplers[symbol]
-                    atr_col = self.asset_col_indices[a_idx, 5]
+                    atr_col = self.asset_col_indices[a_idx, 4]
                     m1_atr = row_vector[atr_col] if atr_col != -1 else 0.0
-                    liquid_col = self.asset_col_indices[a_idx, 6]
+                    liquid_col = self.asset_col_indices[a_idx, 5]
                     is_liquid = (row_vector[liquid_col] > 0.5) if liquid_col != -1 else True
                     symbol_liquid_flags[symbol] = is_liquid
 
@@ -1743,7 +2081,7 @@ class CentralPortfolioEngine:
                             'Symbol': symbol,
                             'open': resampler.current_open, 'high': resampler.current_high,
                             'low': resampler.current_low, 'close': resampler.current_close,
-                            'volume': resampler.current_volume, 'H1_ATR': m1_atr, 'ATR': m1_atr,
+                            'H1_ATR': m1_atr, 'ATR': m1_atr,
                             'timestamp': timestamp
                         }
                         vol_i = self.budgeter.calculate_asset_volatility(resampler.current_close, m1_atr)
@@ -1785,6 +2123,20 @@ class CentralPortfolioEngine:
                             c_i = allocated_budgets.get(symbol, current_portfolio_equity / max(1, len(self.target_assets)))
                             signal_payload = self.strategies[symbol].generate_signal(bar, c_i)
                             desired_units = float(signal_payload.get("target_units", 0.0)) if isinstance(signal_payload, dict) else float(signal_payload)
+                            # Stage 3 (Step 7): capture levels / exit reason for the labelled log.
+                            if isinstance(signal_payload, dict):
+                                _sl = signal_payload.get("stop_loss")
+                                _tp = signal_payload.get("take_profit")
+                                _reason = signal_payload.get("exit_reason")
+                                if abs(desired_units) > 1e-8 and abs(curr_pos_u) < 1e-8:
+                                    _pend_levels[symbol] = (float(_sl) if _sl else 0.0, float(_tp) if _tp else 0.0)
+                                elif abs(desired_units) < 1e-8 and abs(curr_pos_u) > 1e-8:
+                                    if symbol in _open_trades and _reason:
+                                        _open_trades[symbol]["exit_reason"] = _reason
+                                elif abs(desired_units) > 1e-8 and abs(curr_pos_u) > 1e-8 and (desired_units * curr_pos_u) < 0.0:
+                                    if symbol in _open_trades and _reason:
+                                        _open_trades[symbol]["exit_reason"] = _reason
+                                    _pend_levels[symbol] = (float(_sl) if _sl else 0.0, float(_tp) if _tp else 0.0)
                             if not is_liq and has_open_pos and abs(desired_units) > abs(curr_pos_u):
                                 desired_units = curr_pos_u
                             raw_target_orders[symbol] = desired_units
@@ -1863,7 +2215,7 @@ class CentralPortfolioEngine:
                 if not np.isnan(cp) and cp > 0.0:
                     current_close_prices[symbol] = float(cp)
 
-                liquid_col = self.asset_col_indices[a_idx, 6]
+                liquid_col = self.asset_col_indices[a_idx, 5]
                 is_liq = (row_vector[liquid_col] > 0.5) if liquid_col != -1 else True
                 if is_liq:
                     inactive_mins[symbol] = 0
@@ -2072,7 +2424,7 @@ class CentralPortfolioEngine:
                     if np.isnan(close_p) or close_p <= 0.0:
                         continue
 
-                    liquid_col = self.asset_col_indices[a_idx, 6]
+                    liquid_col = self.asset_col_indices[a_idx, 5]
                     is_liquid = (row_vector[liquid_col] > 0.5) if liquid_col != -1 else True
                     sym_liq_flags_s[symbol] = is_liquid
 
@@ -2082,28 +2434,24 @@ class CentralPortfolioEngine:
                         open_col = self.asset_col_indices[a_idx, 0]
                         high_col = self.asset_col_indices[a_idx, 1]
                         low_col = self.asset_col_indices[a_idx, 2]
-                        vol_col = self.asset_col_indices[a_idx, 4]
-
                         m1_op = row_vector[open_col] if open_col != -1 else close_p
                         m1_hi = row_vector[high_col] if high_col != -1 else close_p
                         m1_lo = row_vector[low_col] if low_col != -1 else close_p
-                        m1_vol = row_vector[vol_col] if vol_col != -1 else 0.0
 
                         if resampler.current_open is None:
                             resampler.current_open = m1_op
                         resampler.current_high = max(resampler.current_high, m1_hi)
                         resampler.current_low = min(resampler.current_low, m1_lo)
                         resampler.current_close = close_p
-                        resampler.current_volume += m1_vol
 
                     if is_boundary_s and resampler.current_open is not None:
-                        atr_col = self.asset_col_indices[a_idx, 5]
+                        atr_col = self.asset_col_indices[a_idx, 4]
                         m1_atr = row_vector[atr_col] if atr_col != -1 else 0.0
                         completed_bars_s[symbol] = {
                             'Symbol': symbol,
                             'open': resampler.current_open, 'high': resampler.current_high,
                             'low': resampler.current_low, 'close': resampler.current_close,
-                            'volume': resampler.current_volume, 'H1_ATR': m1_atr, 'ATR': m1_atr,
+                            'H1_ATR': m1_atr, 'ATR': m1_atr,
                             'timestamp': timestamp
                         }
                         vol_i = self.strat_budgeters[strategy_id].calculate_asset_volatility(resampler.current_close, m1_atr)
