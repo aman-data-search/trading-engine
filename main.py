@@ -25,6 +25,7 @@ from core_interfaces import PortfolioStrategy, Strategy
 from data_handler import StatefulStreamResampler
 from execution_handler import CentralPortfolioBroker
 from trading_engine import CentralPortfolioEngine, VirtualStrategyLedger, _is_rebalance_boundary
+from labeled_trade_log import write_labeled_trade_log
 from portfolio_allocator import InverseVolatilityBudgeter, PortfolioGovernor, DifferentialResolver, HierarchicalClusterAllocator
 import strategy
 from strategy import ACTIVE_STRATEGY, DEFAULT_PARAMS
@@ -240,22 +241,15 @@ def compile_master_hybrid_matrix(db_params: Dict[str, Any], timeframe: str,
         if use_duckdb:
             try:
                 d_conn = duckdb.connect(duckdb_file, read_only=True)
+                # Per-instrument DuckDB table (Section 3.11): the table IS the
+                # instrument, so there is no Symbol filter and no fallback
+                # query. OHLC + timestamp only (Section 3.12).
                 query = f"""
-                    SELECT timestamp AS "Master_Date", open, high, low, close, volume 
-                    FROM master_data 
-                    WHERE Symbol = '{db_symbol}' 
+                    SELECT timestamp AS "Master_Date", open, high, low, close
+                    FROM "{table_name}"
                     ORDER BY timestamp ASC
                 """
                 df = d_conn.execute(query).df()
-                
-                if df.empty and db_symbol != symbol:
-                    query_fallback = f"""
-                        SELECT timestamp AS "Master_Date", open, high, low, close, volume 
-                        FROM master_data 
-                        WHERE Symbol = '{symbol}' 
-                        ORDER BY timestamp ASC
-                    """
-                    df = d_conn.execute(query_fallback).df()
                     
                 d_conn.close()
                 
@@ -305,9 +299,8 @@ def compile_master_hybrid_matrix(db_params: Dict[str, Any], timeframe: str,
         # --- BRANCH C: POSTGRESQL FALLBACK ROUTE ---
         else:
             query = f"""
-                SELECT "{index_col_key}" AS "Master_Date", open, high, low, close, volume 
+                SELECT "{index_col_key}" AS "Master_Date", open, high, low, close
                 FROM "{table_name}"
-                WHERE "Symbol" = '{db_symbol}'
                 ORDER BY "{index_col_key}" ASC;
             """
             df = pd.read_sql_query(query, conn)
@@ -353,9 +346,12 @@ def compile_master_hybrid_matrix(db_params: Dict[str, Any], timeframe: str,
             'open': f'{symbol}_open',
             'high': f'{symbol}_high',
             'low': f'{symbol}_low',
-            'close': f'{symbol}_close',
-            'volume': f'{symbol}_volume'
+            'close': f'{symbol}_close'
         })
+        # OHLC + timestamp only (Section 3.12): drop any volume column the
+        # source still carries (e.g. the wide Parquet fallback) so it never
+        # reaches the master matrix.
+        df = df.drop(columns=['volume'], errors='ignore')
         df[f'{symbol}_Is_Liquid'] = 1
         compiled_dfs.append(df)
         
@@ -376,18 +372,43 @@ def compile_master_hybrid_matrix(db_params: Dict[str, Any], timeframe: str,
             master_matrix[f'{symbol}_open'] = master_matrix[f'{symbol}_open'].fillna(master_matrix[f'{symbol}_close'])
             master_matrix[f'{symbol}_high'] = master_matrix[f'{symbol}_high'].fillna(master_matrix[f'{symbol}_close'])
             master_matrix[f'{symbol}_low'] = master_matrix[f'{symbol}_low'].fillna(master_matrix[f'{symbol}_close'])
-            if f'{symbol}_volume' in master_matrix.columns:
-                master_matrix[f'{symbol}_volume'] = master_matrix[f'{symbol}_volume'].fillna(0.0)
             master_matrix[f'{symbol}_ATR'] = master_matrix[f'{symbol}_ATR'].ffill().fillna(0.0)
             master_matrix[f'{symbol}_Is_Liquid'] = master_matrix[f'{symbol}_Is_Liquid'].fillna(0)
         
-    # Append SP500 Opportunity Cost Benchmark dynamically
+    # Append the configured opportunity-cost benchmark (config-driven).
+    # CONFIG.get("benchmark_instrument") names the benchmark symbol; its
+    # per-instrument table comes from instruments.json.
+    # If no benchmark instrument is configured, or it has no
+    # instruments.json entry or table, the benchmark is DISABLED — it is
+    # never silently replaced by a flat rate (Section 3.11).
+    benchmark_instrument = CONFIG.get("benchmark_instrument")
+    benchmark_table = None
+    if benchmark_instrument:
+        _bench_meta = instruments_meta.get(benchmark_instrument)
+        if _bench_meta is None:
+            print(f"[BENCHMARK] Configured benchmark instrument '{benchmark_instrument}' has no instruments.json entry. Benchmark disabled.")
+        else:
+            benchmark_table = _bench_meta.get("table_name")
+            if not benchmark_table:
+                print(f"[BENCHMARK] Configured benchmark instrument '{benchmark_instrument}' has no table_name in instruments.json. Benchmark disabled.")
     if use_duckdb:
+        if benchmark_table is not None:
+            try:
+                d_conn = duckdb.connect(duckdb_file, read_only=True)
+                spy_df = d_conn.execute(f'SELECT timestamp, close FROM "{benchmark_table}" ORDER BY timestamp ASC').df()
+                d_conn.close()
+                if not spy_df.empty:
+                    spy_df['timestamp'] = pd.to_datetime(spy_df['timestamp'])
+                    spy_df.set_index('timestamp', inplace=True)
+                    spy_df = spy_df[~spy_df.index.duplicated(keep='first')]
+                    master_matrix = master_matrix.join(pd.DataFrame({'SP500_Raw_Close': spy_df['close']}), how='left')
+                    master_matrix['SP500_Raw_Close'] = master_matrix['SP500_Raw_Close'].ffill()
+            except Exception:
+                pass
+    elif conn is not None:
         try:
-            d_conn = duckdb.connect(duckdb_file, read_only=True)
-            spy_df = d_conn.execute("SELECT timestamp, close FROM master_data WHERE Symbol IN ('SP500', 'US500.CASH', 'SP500.CASH') ORDER BY timestamp ASC").df()
-            d_conn.close()
-            if not spy_df.empty:
+            if benchmark_table is not None:
+                spy_df = pd.read_sql_query(f'SELECT timestamp, close FROM "{benchmark_table}" ORDER BY timestamp ASC;', conn)
                 spy_df['timestamp'] = pd.to_datetime(spy_df['timestamp'])
                 spy_df.set_index('timestamp', inplace=True)
                 spy_df = spy_df[~spy_df.index.duplicated(keep='first')]
@@ -395,43 +416,38 @@ def compile_master_hybrid_matrix(db_params: Dict[str, Any], timeframe: str,
                 master_matrix['SP500_Raw_Close'] = master_matrix['SP500_Raw_Close'].ffill()
         except Exception:
             pass
-    elif conn is not None:
-        try:
-            spy_df = pd.read_sql_query('SELECT timestamp, close FROM "master_cfds_M1" WHERE "Symbol" = \'SP500\' ORDER BY timestamp ASC;', conn)
-            spy_df['timestamp'] = pd.to_datetime(spy_df['timestamp'])
-            spy_df.set_index('timestamp', inplace=True)
-            spy_df = spy_df[~spy_df.index.duplicated(keep='first')]
-            master_matrix = master_matrix.join(pd.DataFrame({'SP500_Raw_Close': spy_df['close']}), how='left')
-            master_matrix['SP500_Raw_Close'] = master_matrix['SP500_Raw_Close'].ffill()
-        except Exception:
-            pass
         conn.close()
     elif full_parquet_df is not None:
-        try:
-            symbol_col = None
-            for col in ['Symbol', 'symbol', 'Ticker', 'ticker']:
-                if col in full_parquet_df.columns:
-                    symbol_col = col
-                    break
-            if symbol_col is not None:
-                spy_mask = full_parquet_df[symbol_col].astype(str).str.strip().str.upper().isin(['SP500', 'US500.CASH', 'SP500.CASH'])
-                spy_df = full_parquet_df[spy_mask].copy()
-            else:
-                spy_df = pd.DataFrame()
-                
-            if not spy_df.empty:
-                if 'timestamp' in spy_df.columns:
-                    spy_df['timestamp'] = pd.to_datetime(spy_df['timestamp'])
-                    spy_df.set_index('timestamp', inplace=True)
-                elif 'Master_Date' in spy_df.columns:
-                    spy_df['timestamp'] = pd.to_datetime(spy_df['Master_Date'])
-                    spy_df.set_index('timestamp', inplace=True)
-                spy_df = spy_df[~spy_df.index.duplicated(keep='first')]
-                master_matrix = master_matrix.join(pd.DataFrame({'SP500_Raw_Close': spy_df['close']}), how='left')
-                master_matrix['SP500_Raw_Close'] = master_matrix['SP500_Raw_Close'].ffill()
-        except Exception:
-            pass
-            
+        if benchmark_instrument:
+            try:
+                symbol_col = None
+                for col in ['Symbol', 'symbol', 'Ticker', 'ticker']:
+                    if col in full_parquet_df.columns:
+                        symbol_col = col
+                        break
+                if symbol_col is not None:
+                    _bench_targets = {str(benchmark_instrument).strip().upper()}
+                    _bench_db = instruments_meta.get(benchmark_instrument, {}).get("db_symbol")
+                    if _bench_db:
+                        _bench_targets.add(str(_bench_db).strip().upper())
+                    spy_mask = full_parquet_df[symbol_col].astype(str).str.strip().str.upper().isin(_bench_targets)
+                    spy_df = full_parquet_df[spy_mask].copy()
+                else:
+                    spy_df = pd.DataFrame()
+
+                if not spy_df.empty:
+                    if 'timestamp' in spy_df.columns:
+                        spy_df['timestamp'] = pd.to_datetime(spy_df['timestamp'])
+                        spy_df.set_index('timestamp', inplace=True)
+                    elif 'Master_Date' in spy_df.columns:
+                        spy_df['timestamp'] = pd.to_datetime(spy_df['Master_Date'])
+                        spy_df.set_index('timestamp', inplace=True)
+                    spy_df = spy_df[~spy_df.index.duplicated(keep='first')]
+                    master_matrix = master_matrix.join(pd.DataFrame({'SP500_Raw_Close': spy_df['close']}), how='left')
+                    master_matrix['SP500_Raw_Close'] = master_matrix['SP500_Raw_Close'].ffill()
+            except Exception:
+                pass
+
     return master_matrix.dropna(subset=[f'{asset}_close' for asset in active_universe if f'{asset}_close' in master_matrix.columns])
 
 
@@ -510,6 +526,10 @@ def execute_standard_backtest_pass():
     # --------------------------------------------------------------------------
     # S&P 500 OPPORTUNITY COST BENCHMARK (ANCHORED STRICTLY TO START_DATE)
     # --------------------------------------------------------------------------
+    # Config-driven (Section 3.11): when the benchmark instrument is not
+    # configured (or has no data), the benchmark is DISABLED — no
+    # SPY_Benchmark column is created and the flat-8% fallback is NOT used.
+    # The equity export already handles the missing column conditionally.
     if 'SP500_Raw_Close' in master_matrix.columns and not master_matrix['SP500_Raw_Close'].isna().all():
         master_matrix['SP500_Raw_Close'] = master_matrix['SP500_Raw_Close'].ffill().bfill()
         spy_start_price = float(eval_slice['SP500_Raw_Close'].iloc[0])
@@ -517,10 +537,6 @@ def execute_standard_backtest_pass():
             master_matrix['SPY_Benchmark'] = (master_matrix['SP500_Raw_Close'] / spy_start_price) * start_bal
         else:
             master_matrix['SPY_Benchmark'] = start_bal
-    else:
-        eval_anchor_dt = pd.to_datetime(start_date) if start_date else master_matrix.index[0]
-        days_elapsed = (master_matrix.index - eval_anchor_dt).total_seconds() / (365.25 * 86400.0)
-        master_matrix['SPY_Benchmark'] = start_bal * (1.08 ** days_elapsed)
         
     broker = CentralPortfolioBroker(
         initial_capital=start_bal,
@@ -611,6 +627,16 @@ def execute_standard_backtest_pass():
             trade_df['Mandate_Name'] = ACTIVE_MANDATE.get('name', '')
         trade_df.to_csv(single_run_trade_file, index=False)
         print(f"[SYSTEM] Centralized Single Pass Trade Log exported to {single_run_trade_file}")
+
+    # Export the separate labelled trade log (Step 8 writer). Both logs are
+    # written by the same run and share the run tag (file_prefix); the
+    # original log above is untouched. In PORTFOLIO mode the multi-strategy
+    # labelling is deferred (Step 7 scope), so engine.labelled_trades is
+    # empty and the writer writes a header-only file.
+    single_run_labeled_file = write_labeled_trade_log(
+        getattr(engine, "labelled_trades", []), file_prefix, logs_dir="logs"
+    )
+    print(f"[SYSTEM] Labelled Trade Log exported to {single_run_labeled_file}")
     
     # Export Consolidated Equity Curve Matrix
     equity_curve_df = engine.equity_curve_records.copy()
@@ -857,11 +883,11 @@ def execute_live_forward_tracking():
                         out = res.process_minute_tick(
                             timestamp_val=bar_time, m1_open=float(bar['open']),
                             m1_high=float(bar['high']), m1_low=float(bar['low']),
-                            m1_close=float(bar['close']), m1_atr=0.0, m1_volume=float(bar['tick_volume'])
+                            m1_close=float(bar['close']), m1_atr=0.0
                         )
                         if out['is_complete']:
                             c_bar = {'Symbol': symbol, 'open': out['open'], 'high': out['high'],
-                                     'low': out['low'], 'close': out['close'], 'volume': out['volume'],
+                                     'low': out['low'], 'close': out['close'],
                                      'ATR': out['ATR'], 'timestamp': bar_time}
                             inst = strat_instances[strategy_id]
                             if isinstance(inst, dict):
@@ -870,11 +896,11 @@ def execute_live_forward_tracking():
                 out = resamplers_single[symbol].process_minute_tick(
                     timestamp_val=bar_time, m1_open=float(bar['open']),
                     m1_high=float(bar['high']), m1_low=float(bar['low']),
-                    m1_close=float(bar['close']), m1_atr=0.0, m1_volume=float(bar['tick_volume'])
+                    m1_close=float(bar['close']), m1_atr=0.0
                 )
                 if out['is_complete'] and not is_port_strat:
                     c_bar = {'Symbol': symbol, 'open': out['open'], 'high': out['high'],
-                             'low': out['low'], 'close': out['close'], 'volume': out['volume'],
+                             'low': out['low'], 'close': out['close'],
                              'ATR': out['ATR'], 'timestamp': bar_time}
                     strategies[symbol].generate_signal(c_bar, init_cap / max(1, len(TARGET_ASSETS)))
 
@@ -1038,11 +1064,11 @@ def execute_live_forward_tracking():
                                 out = res.process_minute_tick(
                                     timestamp_val=bar_time, m1_open=float(bar['open']),
                                     m1_high=float(bar['high']), m1_low=float(bar['low']),
-                                    m1_close=float(bar['close']), m1_atr=0.0, m1_volume=float(bar['tick_volume'])
+                                    m1_close=float(bar['close']), m1_atr=0.0
                                 )
                                 if out['is_complete']:
                                     c_bar = {'Symbol': symbol, 'open': out['open'], 'high': out['high'],
-                                             'low': out['low'], 'close': out['close'], 'volume': out['volume'],
+                                             'low': out['low'], 'close': out['close'],
                                              'ATR': out['ATR'], 'timestamp': bar_time}
                                     known_p = {s: p for s, p in last_known_price.items() if p is not None}
                                     strat_eq = virtual_ledgers[s_id].get_equity(known_p)
@@ -1065,11 +1091,11 @@ def execute_live_forward_tracking():
                         out = resamplers_single[symbol].process_minute_tick(
                             timestamp_val=bar_time, m1_open=float(bar['open']),
                             m1_high=float(bar['high']), m1_low=float(bar['low']),
-                            m1_close=float(bar['close']), m1_atr=0.0, m1_volume=float(bar['tick_volume'])
+                            m1_close=float(bar['close']), m1_atr=0.0
                         )
                         if out['is_complete']:
                             c_bar = {'Symbol': symbol, 'open': out['open'], 'high': out['high'],
-                                     'low': out['low'], 'close': out['close'], 'volume': out['volume'],
+                                     'low': out['low'], 'close': out['close'],
                                      'ATR': out['ATR'], 'timestamp': bar_time}
                             known_p = {s: p for s, p in last_known_price.items() if p is not None}
                             tot_eq = shadow_broker.get_current_equity(known_p)
