@@ -90,7 +90,6 @@ source of truth. This README is a summary, not a replacement for it.
 | `data_split.py` | Chronological 25 / 45 / 30 split, purge / embargo, holdout lock. |
 | `duckdb_ingest.py` | Loads per-instrument `.parquet` files from `data/` into DuckDB. |
 | `extract_metadata.py` | Refreshes contract / volume metadata in the registry from MT5. |
-| `export_m30.py` | Exports 30-minute OHLCV bars per instrument from the M1 vault. |
 | `stage1_intake.py` | Parses / validates a spec, proposes a family, freezes it. |
 | `strategy_spec_template.md` | The 10-field spec template Stage 1 intake validates against. |
 | `trial_ledger.py` | Trial Ledger writer / reader (writes `trial_ledger.json` at the repo root). Family by mechanism, trial count. |
