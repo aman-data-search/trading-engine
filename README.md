@@ -76,8 +76,8 @@ source of truth. This README is a summary, not a replacement for it.
   still a cost in PnL.
 - Data layout: one `.parquet` file per instrument in `data/`, loaded by
   `duckdb_ingest.py` into its own DuckDB table. The registry
-  (`instruments.json`) is the only source of truth for which table belongs
-  to which instrument. See `operational_runbook.md` for the operational steps.
+  (`configs/instruments.json`) is the only source of truth for which table belongs
+  to which instrument. See `docs/operational_runbook.md` for the operational steps.
 
 ## File structure
 
@@ -91,7 +91,7 @@ source of truth. This README is a summary, not a replacement for it.
 | `duckdb_ingest.py` | Loads per-instrument `.parquet` files from `data/` into DuckDB. |
 | `extract_metadata.py` | Refreshes contract / volume metadata in the registry from MT5. |
 | `stage1_intake.py` | Parses / validates a spec, proposes a family, freezes it. |
-| `strategy_spec_template.md` | The 10-field spec template Stage 1 intake validates against. |
+| `templates/strategy_spec_template.md` | The 10-field spec template Stage 1 intake validates against. |
 | `trial_ledger.py` | Trial Ledger writer / reader (writes `trial_ledger.json` in `runs/orb30/state/`). Family by mechanism, trial count. |
 | `exploration.py` | Sandbox diagnostics: entry isolation, MFE / MAE, recall. |
 | `variations.py` | Frozen list of 3–5 variations, each with a reason. |
@@ -104,21 +104,21 @@ source of truth. This README is a summary, not a replacement for it.
 | `tearsheet.py` | Tearsheet. **Do not modify.** |
 | `m2m_generator.py` | M2M equity reconstruction. **Do not delete.** |
 | `configs/config_backtest.json` | Backtest config, `target_assets`. Dates come from the split manifest, not the config. |
-| `config_live.json` | Live config. No change needed for the 7 stages. |
-| `instruments.json` | Instrument registry. The only source of truth for instruments. |
+| `configs/config_live.json` | Live config. No change needed for the 7 stages. |
+| `configs/instruments.json` | Instrument registry. The only source of truth for instruments. |
 | `core_interfaces.py` | Shared interfaces / base classes for the engine. |
 | `regime.py` | Regime clustering support for later classifier work; not used by the 7 stages. |
 | `execution_handler.py` | Execution handling for forward / live runs. |
 | `mt5_shadow_broker.py` | MT5 broker interface (shadow / paper). |
 | `portfolio_allocator.py` | Portfolio allocation across strategies. |
-| `ORB_baseline_strategy.md` | The ORB baseline strategy spec (the worked example). |
-| `edge_extraction_framework_v1.md` | Edge extraction framework notes (research background). |
-| `edge_extraction_worklow.md` | Edge extraction workflow notes (research background). |
+| `docs/ORB_baseline_strategy.md` | The ORB baseline strategy spec (the worked example). |
+| `framework/edge_extraction_framework_v1.md` | Edge extraction framework notes (research background). |
+| `framework/edge_extraction_workflow.md` | Edge extraction workflow notes (research background). |
 | `requirements-a3918435.txt` | Pinned Python dependencies. |
-| `risk_mandates.json` | Investor risk mandates. |
+| `configs/risk_mandates.json` | Investor risk mandates. |
 | `env.example` | Environment variable template. |
 | `trading-engine-master-development-plan.md` | Master development plan (in the workspace, alongside this folder). |
-| `operational_runbook.md` | How to run each stage, day to day. |
+| `docs/operational_runbook.md` | How to run each stage, day to day. |
 
 ## Quick start
 
@@ -132,7 +132,7 @@ pip install -r requirements-a3918435.txt
 python duckdb_ingest.py
 
 # 2. Register a strategy spec
-python stage1_intake.py ORB_baseline_strategy.md
+python stage1_intake.py docs/ORB_baseline_strategy.md
 
 # 3. Split the data
 python data_split.py
@@ -144,7 +144,7 @@ python main.py configs/config_backtest.json validation
 python run_analysis.py
 ```
 
-See `operational_runbook.md` for the full stage-by-stage runbook, including
+See `docs/operational_runbook.md` for the full stage-by-stage runbook, including
 what to do when a stage fails.
 
 ## Outputs

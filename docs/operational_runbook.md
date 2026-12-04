@@ -52,7 +52,7 @@ the new one is verified.
 
 **Steps:**
 1. Write the spec `.md`: hypothesis, mechanism, entry, exits, sizing,
-   parameters, instruments, timeframes. Use `strategy_spec_template.md`.
+   parameters, instruments, timeframes. Use `templates/strategy_spec_template.md`.
 2. Run:
    ```bash
    python stage1_intake.py <spec>.md
