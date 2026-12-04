@@ -42,11 +42,10 @@ Guards enforced here (not just intended):
   asking for the validation part and nothing else. There is no code path
   in this module that requests any other part, and ``load_bars`` refuses
   any part other than validation before the loader is even called.
-- The config dates must match the split manifest. When a config path and
-  a manifest path are both given, the validation dates in
-  config_backtest.json are checked against the manifest and a mismatch
-  refuses the run — the config is the single source of dates, the
-  manifest is the lock record, and they must agree.
+- Dates come only from the split manifest. The config carries no dates
+  (Phase 3 Step 2 removed its data_split section and the config-vs-
+  manifest check); a config path is only used to check the symbol is
+  in the config target_assets list.
 - Baseline first, variations in order, once each. The baseline run never
   counts a trial; each variation tried counts exactly one trial in the
   ledger (when a ledger is given); a variation that passes the gate stops
@@ -142,33 +141,19 @@ def load_validation_bars(loader, symbol):
 def load_validation_config(config_path=None):
     """Read the validation configuration from config_backtest.json.
 
-    Returns the data_split section (sandbox / validation / holdout dates
-    and fractions), the single top-level target_assets list, the
-    benchmark_instrument key, and the run bounds. The fractions must sum
-    to 1.0 and the parts must be contiguous and chronological, or this
-    raises — a config that disagrees with itself is not run.
+    Returns the single top-level target_assets list, the
+    benchmark_instrument key, and the run bounds. The config carries
+    no dates — the split manifest is the only date source (Phase 3
+    Step 2 removed the config's data_split section and the
+    config-vs-manifest check), so there is nothing here to check
+    against the manifest.
     """
     path = config_path or os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "config_backtest.json")
+        os.path.dirname(os.path.abspath(__file__)), "configs", "config_backtest.json")
     if not os.path.exists(path):
         raise ValidationError("No backtest config at %s" % path)
     with open(path, "r", encoding="utf-8") as f:
         config = json.load(f)
-    split = config.get("data_split")
-    if not isinstance(split, dict):
-        raise ValidationError(
-            "config %s has no data_split section; Step 13 replaced the old "
-            "train / validation / testing splits with it" % path)
-    for part in ("sandbox", "validation", "holdout"):
-        bounds = split.get(part)
-        if not isinstance(bounds, dict) or "start_date" not in bounds or "end_date" not in bounds:
-            raise ValidationError(
-                "data_split in %s is missing %s start_date / end_date" % (path, part))
-    fractions = split.get("fractions", {})
-    total = sum(float(fractions.get(p, 0.0)) for p in ("sandbox", "validation", "holdout"))
-    if abs(total - 1.0) > 1e-9:
-        raise ValidationError(
-            "data_split fractions in %s sum to %r, not 1.0" % (path, total))
     target_assets = config.get("target_assets")
     if not isinstance(target_assets, list) or not target_assets:
         raise ValidationError(
@@ -179,58 +164,12 @@ def load_validation_config(config_path=None):
             "benchmark state explicitly (null = disabled)" % path)
     return {
         "path": path,
-        "split": split,
         "target_assets": list(target_assets),
         "benchmark_instrument": config.get("benchmark_instrument"),
-        "single_run_bounds": config.get("single_run_bounds"),
     }
 
 
-def check_config_matches_manifest(config, manifest):
-    """The config dates must match the split manifest, or refuse the run.
 
-    ``config`` is the dict from load_validation_config (which carries the
-    split under "split") or a plain config dict (which carries it under
-    "data_split"); ``manifest`` is the dict from
-    data_split.read_manifest. Every part present in both must agree on
-    its start and end dates. A mismatch means the config and the lock
-    record disagree about what the validation set is, and validation
-    must not run on an undefined set.
-    """
-    if isinstance(config, dict):
-        split = config.get("data_split", config.get("split"))
-    else:
-        split = None
-    if not isinstance(split, dict):
-        raise ValidationError("config has no data_split section to check")
-    parts = manifest.get("parts") if isinstance(manifest, dict) else None
-    if not isinstance(parts, dict):
-        raise ValidationError("manifest has no parts section to check")
-    mismatches = []
-    for part in ("sandbox", "validation", "holdout"):
-        cfg = split.get(part)
-        man = parts.get(part)
-        if not isinstance(cfg, dict) or not isinstance(man, dict):
-            continue
-        # Config dates are start_date / end_date; the manifest records
-        # the same dates under start / end.
-        for cfg_key, man_key in (("start_date", "start"), ("end_date", "end")):
-            cfg_date = str(cfg.get(cfg_key, ""))[:10]
-            man_date = str(man.get(man_key, man.get(cfg_key, "")))[:10]
-            if cfg_date and man_date and cfg_date != man_date:
-                mismatches.append(
-                    "%s %s: config %s != manifest %s"
-                    % (part, cfg_key, cfg_date, man_date))
-    if mismatches:
-        raise ValidationError(
-            "config dates do not match the split manifest: %s"
-            % "; ".join(mismatches))
-    return True
-
-
-# ---------------------------------------------------------------------------
-# Normalization — bars and labelled trades
-# ---------------------------------------------------------------------------
 
 def _to_datetime(value):
     """A timestamp value to a naive UTC datetime.
@@ -762,7 +701,7 @@ def recall_for_run(labelled_trades, bars, opportunity_fn):
 def validate(loader, symbol, strategy, params, variations,
              backtest_fn=None, variant_fn=None, opportunity_fn=None,
              ledger=None, strategy_id=None, config_path=None,
-             manifest_path=None, timeframe=DEFAULT_TIMEFRAME,
+             timeframe=DEFAULT_TIMEFRAME,
              starting_balance=DEFAULT_STARTING_BALANCE,
              friction_bps=DEFAULT_FRICTION_BPS, leverage=DEFAULT_LEVERAGE,
              recall_drop_limit=DEFAULT_RECALL_DROP_LIMIT,
@@ -783,8 +722,9 @@ def validate(loader, symbol, strategy, params, variations,
     ``ledger`` is an optional loaded ledger dict (see trial_ledger);
     when given, the strategy must already be registered in it, each
     variation tried counts exactly one trial, and a Stage 5 stage entry
-    is written. ``config_path`` / ``manifest_path`` optionally cross-check
-    the config dates against the split manifest. ``logs_dir`` /
+    is written. ``config_path`` optionally checks the symbol is in the
+    config target_assets list; dates come only from the split manifest.
+    ``logs_dir`` /
     ``file_prefix`` optionally write each run's labelled log (Step 8
     writer) as <file_prefix>_baseline / _variation_N.
 
@@ -799,11 +739,8 @@ def validate(loader, symbol, strategy, params, variations,
     strategy_id = strategy_id or strategy_name
 
     config = None
-    manifest = None
-    if config_path is not None or manifest_path is not None:
+    if config_path is not None:
         config = load_validation_config(config_path)
-        manifest = data_split.read_manifest(manifest_path)
-        check_config_matches_manifest(config, manifest)
         if symbol not in config["target_assets"]:
             raise ValidationError(
                 "symbol %r is not in the config target_assets list %s"
@@ -980,7 +917,6 @@ def validate(loader, symbol, strategy, params, variations,
         "params": copy.deepcopy(params_used),
         "params_unchanged": params_used == params_before and params == params_before,
         "config": config,
-        "manifest_matches_config": True if config is not None else None,
         "baseline": baseline_result,
         "variations": variation_results,
         "passed_variation": passed_variation,

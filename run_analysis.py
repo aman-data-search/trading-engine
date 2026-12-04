@@ -23,11 +23,11 @@ def analyze_central_portfolio():
     Executes end-to-end institutional tearsheet analytics, visual plot exports,
     multi-strategy attribution, and month-by-month correlation heatmaps based on configured portfolio mode.
     """
-    if not os.path.exists('config_backtest.json'):
-        print("[CRITICAL] Execution Aborted: config_backtest.json missing from workspace root.")
+    if not os.path.exists('configs/config_backtest.json'):
+        print("[CRITICAL] Execution Aborted: configs/config_backtest.json missing from workspace root.")
         return
         
-    with open('config_backtest.json', 'r') as f:
+    with open('configs/config_backtest.json', 'r') as f:
         config = json.load(f)
 
     portfolio_mode = str(config.get("portfolio_mode", "SINGLE")).strip().upper()
@@ -96,7 +96,7 @@ def analyze_central_portfolio():
 
     if not os.path.exists(equity_file):
         print(f"[CRITICAL] Execution Aborted: Expected curves file '{equity_file}' missing.")
-        print("Please run 'python main.py config_backtest.json' first to generate simulation logs.")
+        print("Please run 'python main.py configs/config_backtest.json validation' first to generate simulation logs.")
         return
         
     equity_df = pd.read_csv(equity_file)

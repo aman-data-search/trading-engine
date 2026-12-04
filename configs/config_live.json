@@ -1,0 +1,107 @@
+{
+    "engine_mode": "FORWARD_TEST",
+    "portfolio_mode": "PORTFOLIO",
+    "_comment_portfolio_mode": "Supported operational modes: 'SINGLE' (isolated single-strategy live execution) or 'PORTFOLIO' (hierarchical multi-strategy allocation with live signal netting)",
+
+    "investor_mandate": {
+        "enabled": true,
+        "selected_tier": 1,
+        "mandate_registry": "configs/risk_mandates.json",
+        "_comment": "Institutional Segregated Managed Account (SMA) Risk Tier Mandate for live forward tracking. Selected tier maps to risk_mandates.json ('1': Conservative, '2': Balanced, '3': Opportunistic). Set enabled=false for unconstrained strategy baseline evaluation."
+    },
+
+    "single_strategy_settings": {
+        "strategy_class": "SMA50_TSMOM_VolSizing",
+        "strategy_timeframe": "1d",
+        "_comment_single_strategy": "Active configuration utilized strictly when portfolio_mode is set to 'SINGLE'"
+    },
+
+    "portfolio_strategy_settings": {
+        "rebalancing_frequency": "NONE",
+        "_comment_rebalancing_frequency": "Periodic macro rebalance interval: 'NONE', '1M', '3M', '6M', or '1Y'. When reached in live mode, all positions are flattened to cash and capital is re-anchored to allocation_pct based on confirmed MT5 balance.",
+        "strategy_portfolio_construction": {
+            "enabled": true,
+            "warmup_days": 60,
+            "lookback_days": 60,
+            "decay_factor": 0.94,
+            "distance_cut": 0.50,
+            "target_annual_vol": 0.35,
+            "max_portfolio_leverage": 2.0,
+            "drift_threshold": 0.10,
+            "vol_spike_delever_pct": 0.20,
+            "relever_cooling_days": 5,
+            "margin_cap_pct": 1.0,
+            "dust_threshold_usd": 500.0,
+            "_comment_spc": "Hierarchical two-tier risk clustering, Ledoit-Wolf shrinkage, volatility targeting, 10% drift hysteresis, and margin gating."
+        },
+        "strategies": [
+            {
+                "strategy_id": "TSMOM_VolSized",
+                "strategy_class": "SMA50_TSMOM_VolSizing",
+                "timeframe": "1d",
+                "allocation_pct": 0.60,
+                "target_assets": ["BTCUSD", "US100.cash"]
+            },
+            {
+                "strategy_id": "Bollinger_TSMR",
+                "strategy_class": "CryptoBollingerBreakout_VolSizing",
+                "timeframe": "1d",
+                "allocation_pct": 0.40,
+                "target_assets": ["BTCUSD", "XAUUSD"]
+            }
+        ],
+        "_comment_strategies": "Live strategy roster. The sum of allocation_pct across all active strategies must equal exactly 1.00 (100% nominal capital partition)."
+    },
+
+    "strategy_timeframe": "1m",
+    "_comment_strategy_timeframe": "Base M1 stream polling frequency. Resamplers dynamically build higher-timeframe bars (1m, 5m, 15m, 1h, 4h, 1d) per strategy specifications.",
+
+    "target_assets": [
+        "BTCUSD",
+        "EURUSD",
+        "USDJPY",
+        "XAUUSD",
+        "USOIL.cash",
+        "US100.cash"
+    ],
+    "_comment_available_universe": "The single list of active instruments, in instruments.json order. Every strategy roster reads from this list; do not add a per-strategy target_assets list.",
+
+    "warmup_lookback": 250,
+    "poll_interval_seconds": 5,
+    "_comment_poll_interval_seconds": "How often (in seconds) the loop checks for a newly completed M1 bar print.",
+
+    "sync_position_on_startup": true,
+    "_comment_sync_position_on_startup": "If true, and warmup history implies a strategy should already be in position, synchronizes state at boot.",
+
+    "auto_reconcile_offline_trades": true,
+    "_comment_auto_reconcile_offline_trades": "If true, queries MT5 active positions and historical deal history on boot to recover open tickets and audit offline friction bleed.",
+
+    "lookback_sweep_hours": 72,
+    "_comment_lookback_sweep_hours": "Historical window (in hours) to scan MT5 deal history on boot for offline position reconciliation.",
+
+    "portfolio_allocation": {
+        "allocation_model": "INVERSE_VOLATILITY",
+        "_comment_allocation_model": "Supported models: 'INVERSE_VOLATILITY', 'EQUAL_WEIGHT'",
+        "vol_floor": 0.05,
+        "_comment_vol_floor": "Harvey et al. (2018) minimum normalized ATR volatility floor (5.0%)",
+        "max_weight": 0.50,
+        "_comment_max_weight": "Harvey et al. (2018) single-asset concentration ceiling (50.0%)",
+        "lookback_window": 21
+    },
+
+    "simulation_settings": {
+        "friction_per_trade_percentage": 0.10,
+        "starting_balance_cfd": 100000.0,
+        "leverage": 1,
+        "_comment_leverage": "1:N margin ratio, must match your actual MT5/FTMO account leverage.",
+        "equity_circuit_breaker_usd": 50000.0,
+        "_comment_equity_circuit_breaker_usd": "Emergency macro capital protection floor. Set to 0.0 to completely deactivate the firewall.",
+        "circuit_breaker_flatten_positions": true,
+        "_comment_circuit_breaker_flatten_positions": "If true, attempts to close all open positions immediately when the equity floor is breached, before halting."
+    },
+
+    "mt5_settings": {
+        "terminal_path": "C:\\Program Files\\FTMO Global Markets MT5 Terminal\\terminal64.exe",
+        "magic_number": 1001
+    }
+}

@@ -87,9 +87,9 @@ class QuantTearsheet:
             if not valid_names.empty:
                 tier_name = str(valid_names.iloc[0])
 
-        if tier_val and os.path.exists('risk_mandates.json'):
+        if tier_val and os.path.exists('configs/risk_mandates.json'):
             try:
-                with open('risk_mandates.json', 'r') as f:
+                with open('configs/risk_mandates.json', 'r') as f:
                     reg = json.load(f).get('tiers', {})
                 if tier_val in reg:
                     self.mandate_config = reg[tier_val].copy()

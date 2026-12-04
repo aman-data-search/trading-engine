@@ -45,7 +45,7 @@ NUMERIC_TYPES = (
 LEGACY_TABLE = "master_data"
 DEFAULT_DB = "quant_vault.duckdb"
 DEFAULT_DATA_DIR = "data"
-DEFAULT_REGISTRY = "instruments.json"
+DEFAULT_REGISTRY = os.path.join("configs", "instruments.json")
 DEFAULT_REPORT = os.path.join("data", "ingest_report.txt")
 
 

@@ -26,11 +26,11 @@ class MarketRegimeEngine:
     def __init__(self):
         print("[INIT] Igniting Standalone Market Regime Testing Suite (V2.1 Multi-Strategy Core)...")
 
-        if not os.path.exists('config_backtest.json'):
-            print("[CRITICAL] config_backtest.json missing from root workspace context.")
+        if not os.path.exists('configs/config_backtest.json'):
+            print("[CRITICAL] configs/config_backtest.json missing from root workspace context.")
             sys.exit(1)
 
-        with open('config_backtest.json', 'r') as f:
+        with open('configs/config_backtest.json', 'r') as f:
             config = json.load(f)
 
         self.portfolio_mode = str(config.get("portfolio_mode", "SINGLE")).strip().upper()
@@ -77,7 +77,7 @@ class MarketRegimeEngine:
 
         if not os.path.exists(self.equity_file):
             print(f"[CRITICAL ERROR] Portfolio Equity file missing: '{self.equity_file}'.")
-            print("Please ensure you have executed a backtest pass first (python main.py config_backtest.json).")
+            print("Please ensure you have executed a backtest pass first (python main.py configs/config_backtest.json validation).")
             sys.exit(1)
 
         try:

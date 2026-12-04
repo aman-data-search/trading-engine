@@ -36,7 +36,7 @@ Internal consistency (structural only):
 
 Family is proposed by mechanism only (plan Section 3.1) via
 ``trial_ledger.family_id_for``. The frozen spec is written to
-``specs/<strategy_id>_baseline.md`` with a header recording the strategy id,
+``runs/orb30/specs/<strategy_id>_baseline.md`` with a header recording the strategy id,
 family id, date, spec version ("baseline"), and the SHA-256 of the spec
 content, so a later edit is detectable. The spec itself is never edited.
 
@@ -231,7 +231,7 @@ def run_intake(spec_path, ledger_path=None, specs_dir=None):
     family_id = trial_ledger.family_id_for(mechanism)
 
     if specs_dir is None:
-        specs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "specs")
+        specs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs", "orb30", "specs")
     frozen_path = freeze_spec(spec_text, strategy_id, family_id, specs_dir)
 
     ledger = trial_ledger.load_ledger(ledger_path)
@@ -254,9 +254,9 @@ def main(argv=None):
         description="Stage 1 intake: validate a spec, freeze it as the baseline, register it.")
     parser.add_argument("spec", help="Spec .md file (template or ORB format)")
     parser.add_argument("--ledger", default=None,
-                        help="Ledger file (default: trial_ledger.json next to trial_ledger.py)")
+                        help="Ledger file (default: runs/orb30/state/trial_ledger.json)")
     parser.add_argument("--specs-dir", default=None,
-                        help="Directory for frozen specs (default: specs/ next to this module)")
+                        help="Directory for frozen specs (default: runs/orb30/specs/)")
     args = parser.parse_args(argv)
     try:
         result = run_intake(args.spec, ledger_path=args.ledger, specs_dir=args.specs_dir)

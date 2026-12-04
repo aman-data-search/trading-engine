@@ -219,10 +219,10 @@ class MonteCarloDiagnosticEngine:
         print("     IGNITING MONTE CARLO DIAGNOSTIC SUITE (V3.6 HIGH-SPEED JIT)      ")
         print("======================================================================")
         
-        if not os.path.exists('config_backtest.json'):
-            raise FileNotFoundError("[CRITICAL ERROR] config_backtest.json missing from workspace root.")
+        if not os.path.exists('configs/config_backtest.json'):
+            raise FileNotFoundError("[CRITICAL ERROR] configs/config_backtest.json missing from workspace root.")
             
-        with open('config_backtest.json', 'r') as f:
+        with open('configs/config_backtest.json', 'r') as f:
             self.config = json.load(f)
 
         self.portfolio_mode = str(self.config.get("portfolio_mode", "SINGLE")).strip().upper()
@@ -242,7 +242,7 @@ class MonteCarloDiagnosticEngine:
         self.mandate_enabled = bool(self.mandate_cfg.get("enabled", False))
         self.selected_tier = str(self.mandate_cfg.get("selected_tier", "1"))
         self.mandate_tag = f"TIER{self.selected_tier}" if self.mandate_enabled else ""
-        self.registry_file = self.mandate_cfg.get("mandate_registry", "risk_mandates.json")
+        self.registry_file = self.mandate_cfg.get("mandate_registry", "configs/risk_mandates.json")
         self.active_mandate = None
 
         if self.mandate_enabled and os.path.exists(self.registry_file):
@@ -347,7 +347,7 @@ class MonteCarloDiagnosticEngine:
         if not os.path.exists(self.equity_file):
             raise FileNotFoundError(
                 f"[CRITICAL ERROR] Missing baseline execution log: '{self.equity_file}'.\n"
-                f"Please run 'python main.py config_backtest.json' first to generate baseline targets."
+                f"Please run 'python main.py configs/config_backtest.json validation' first to generate baseline targets."
             )
 
         self.eq_df = pd.read_csv(self.equity_file)

@@ -1,7 +1,7 @@
 """Trial Ledger — engine-side ledger for the 7-stage workflow.
 
 Single source of truth for trial counting. The ledger is a JSON file in the
-engine (default ``trial_ledger.json`` next to this module). There is no other
+engine (default ``runs/orb30/state/trial_ledger.json``). There is no other
 store: the old Trial Ledger Space was deleted 2026-12-03 by Aman's decision,
 and the engine ledger file is the only record.
 
@@ -60,8 +60,8 @@ MAX_TRIALS_PER_FAMILY = 5
 
 
 def default_ledger_path():
-    """Ledger file lives next to this module (repo root when run from the repo)."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), LEDGER_FILENAME)
+    """Ledger file lives in runs/orb30/state/ (the run state folder)."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs", "orb30", "state", LEDGER_FILENAME)
 
 
 def new_ledger():
@@ -286,7 +286,7 @@ def add_stage_entry(ledger, strategy_id, stage, note):
 
 def _build_parser():
     parser = argparse.ArgumentParser(description="Trial Ledger: register, count, trial, holdout.")
-    parser.add_argument("--ledger", default=None, help="Ledger file (default: trial_ledger.json next to this module)")
+    parser.add_argument("--ledger", default=None, help="Ledger file (default: runs/orb30/state/trial_ledger.json)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("register", help="Register a strategy (0 trials)")

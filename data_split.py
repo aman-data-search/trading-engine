@@ -54,8 +54,8 @@ PARTS = ("sandbox", "validation", "holdout")
 
 
 def default_manifest_path():
-    """Manifest lives next to this module (repo root when run from the repo)."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), MANIFEST_FILENAME)
+    """Manifest lives in runs/orb30/state/ (the run state folder)."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs", "orb30", "state", MANIFEST_FILENAME)
 
 
 def _to_date(value):
@@ -190,8 +190,8 @@ def check_sufficient_data(split, bars_per_part=None,
 
 
 def _instruments_from_registry():
-    """Instrument names from instruments.json next to this module, if present."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "instruments.json")
+    """Instrument names from configs/instruments.json, if present."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "instruments.json")
     if not os.path.exists(path):
         return []
     with open(path, "r", encoding="utf-8") as f:
@@ -336,7 +336,7 @@ def consume_holdout_read(manifest_path=None):
 
 def _build_parser():
     parser = argparse.ArgumentParser(description="Data Split and Protection: 25 / 45 / 30, holdout locked.")
-    parser.add_argument("--manifest", default=None, help="Manifest file (default: split_manifest.json next to this module)")
+    parser.add_argument("--manifest", default=None, help="Manifest file (default: runs/orb30/state/split_manifest.json)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("split", help="Compute the split and write the manifest (holdout locked)")

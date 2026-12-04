@@ -17,7 +17,7 @@ import MetaTrader5 as mt5
 # An instrument MT5 does not know is kept in the registry with its existing
 # metadata, and reported — never dropped.
 
-DEFAULT_REGISTRY = "instruments.json"
+DEFAULT_REGISTRY = "configs/instruments.json"
 
 # Hardcoded default terminal path for initial verification sweep
 DEFAULT_TERMINAL_PATH = "C:\\Program Files\\FTMO Global Markets MT5 Terminal\\terminal64.exe"

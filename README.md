@@ -65,8 +65,8 @@ source of truth. This README is a summary, not a replacement for it.
 
 ## Instruments and data
 
-- Active universe is defined in `instruments.json` and `target_assets` in
-  `config_backtest.json`. `instruments.json` is the registry — `db_symbol`,
+- Active universe is defined in `configs/instruments.json` and `target_assets` in
+  `configs/config_backtest.json`. `configs/instruments.json` is the registry — `db_symbol`,
   table, asset class, contract size, volume limits. No instrument name,
   `db_symbol`, contract size, or point value should be hardcoded in a `.py`
   file; all of it comes from config.
@@ -92,7 +92,7 @@ source of truth. This README is a summary, not a replacement for it.
 | `extract_metadata.py` | Refreshes contract / volume metadata in the registry from MT5. |
 | `stage1_intake.py` | Parses / validates a spec, proposes a family, freezes it. |
 | `strategy_spec_template.md` | The 10-field spec template Stage 1 intake validates against. |
-| `trial_ledger.py` | Trial Ledger writer / reader (writes `trial_ledger.json` at the repo root). Family by mechanism, trial count. |
+| `trial_ledger.py` | Trial Ledger writer / reader (writes `trial_ledger.json` in `runs/orb30/state/`). Family by mechanism, trial count. |
 | `exploration.py` | Sandbox diagnostics: entry isolation, MFE / MAE, recall. |
 | `variations.py` | Frozen list of 3–5 variations, each with a reason. |
 | `validation.py` | Baseline first, then variations once each, gate check. |
@@ -103,7 +103,7 @@ source of truth. This README is a summary, not a replacement for it.
 | `run_analysis.py` | Analysis entry point. **Do not modify.** |
 | `tearsheet.py` | Tearsheet. **Do not modify.** |
 | `m2m_generator.py` | M2M equity reconstruction. **Do not delete.** |
-| `config_backtest.json` | Backtest config, `target_assets`, split dates. |
+| `configs/config_backtest.json` | Backtest config, `target_assets`. Dates come from the split manifest, not the config. |
 | `config_live.json` | Live config. No change needed for the 7 stages. |
 | `instruments.json` | Instrument registry. The only source of truth for instruments. |
 | `core_interfaces.py` | Shared interfaces / base classes for the engine. |
@@ -138,7 +138,7 @@ python stage1_intake.py ORB_baseline_strategy.md
 python data_split.py
 
 # 4. Run a backtest (baseline)
-python main.py config_backtest.json
+python main.py configs/config_backtest.json validation
 
 # 5. Analyse the run (original trade log, unchanged)
 python run_analysis.py

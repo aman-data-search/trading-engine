@@ -19,7 +19,7 @@ from main import generate_production_filename_base, DB_PARAMS
 
 warnings.filterwarnings('ignore', category=UserWarning)
 
-DEFAULT_REGISTRY = "instruments.json"
+DEFAULT_REGISTRY = "configs/instruments.json"
 
 
 def db_symbol_for(symbol, registry_path=DEFAULT_REGISTRY):
@@ -72,7 +72,7 @@ def _resolve_m2m_range(config, manifest_path=None):
 
 
 def generate_m2m_equity(symbol: str, strategy_name: Optional[str] = None, 
-                        config_path: str = 'config_backtest.json',
+                        config_path: str = 'configs/config_backtest.json',
                         manifest_path: Optional[str] = None) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Reconstructs continuous high-resolution M2M equity curves from discrete trade ledgers
@@ -105,6 +105,9 @@ def generate_m2m_equity(symbol: str, strategy_name: Optional[str] = None,
     if os.path.exists(duckdb_file):
         try:
             d_conn = duckdb.connect(duckdb_file, read_only=True)
+            # UTC rule: pin the session to UTC so the naive date strings
+            # in the query below mean UTC, and returned timestamps are UTC.
+            d_conn.execute("SET TimeZone = 'UTC';")
             query = f"""
                 SELECT timestamp AS "Master_Date", close 
                 FROM master_data
@@ -115,7 +118,7 @@ def generate_m2m_equity(symbol: str, strategy_name: Optional[str] = None,
             prices_df = d_conn.execute(query).df()
             d_conn.close()
             if not prices_df.empty:
-                prices_df['Master_Date'] = pd.to_datetime(prices_df['Master_Date'])
+                prices_df['Master_Date'] = pd.to_datetime(prices_df['Master_Date'], utc=True).dt.tz_localize(None)
                 prices_df.set_index('Master_Date', inplace=True)
         except Exception as e:
             print(f"[WARNING] DuckDB query fallback to PostgreSQL: {e}")

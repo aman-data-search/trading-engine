@@ -66,7 +66,7 @@ class MT5ShadowBroker(BaseBroker):
         threading.Thread(target=self._db_worker, daemon=True).start()
 
         self.instruments_meta: Dict[str, Any] = {}
-        instruments_file = 'instruments.json'
+        instruments_file = 'configs/instruments.json'
         if os.path.exists(instruments_file):
             with open(instruments_file, 'r') as f:
                 self.instruments_meta = json.load(f).get("instruments", {})

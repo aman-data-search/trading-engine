@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 # Import framework dependencies
 from core_interfaces import PortfolioStrategy, Strategy
 from data_handler import StatefulStreamResampler
+import data_split
 from execution_handler import CentralPortfolioBroker
 from trading_engine import CentralPortfolioEngine, VirtualStrategyLedger, _is_rebalance_boundary
 from labeled_trade_log import write_labeled_trade_log
@@ -37,10 +38,23 @@ load_dotenv()
 if len(sys.argv) > 1:
     CONFIG_PATH = sys.argv[1].strip()
 else:
-    CONFIG_PATH = 'config_backtest.json'
+    CONFIG_PATH = 'configs/config_backtest.json'
 
 if not os.path.exists(CONFIG_PATH):
     raise FileNotFoundError(f"[CRITICAL] Selected configuration profile '{CONFIG_PATH}' not located inside root directory.")
+
+# --- STAGE ARGUMENT: which date slice to run. Dates come only from
+# the split manifest (Phase 3 Step 3); the config carries no dates.
+#   python main.py <config> <stage>
+# stage is sandbox, validation, or full (the whole history). Default:
+# full, which preserves the old behaviour (no stage = whole history).
+# "holdout" is refused here on purpose: main.py reads DuckDB directly
+# and does not go through the split-aware loader, so it cannot enforce
+# the holdout lock — the holdout runs only through holdout.py (Stage 7).
+if len(sys.argv) > 2:
+    STAGE = sys.argv[2].strip().lower()
+else:
+    STAGE = "full"
 
 print(f"[BOOT] Initializing system workspace architecture via profile: {CONFIG_PATH}")
 with open(CONFIG_PATH, 'r') as f:
@@ -82,7 +96,7 @@ if not TARGET_ASSETS:
 MANDATE_CFG = CONFIG.get("investor_mandate", {})
 MANDATE_ENABLED = bool(MANDATE_CFG.get("enabled", False))
 SELECTED_TIER = str(MANDATE_CFG.get("selected_tier", "1"))
-REGISTRY_FILE = MANDATE_CFG.get("mandate_registry", "risk_mandates.json")
+REGISTRY_FILE = MANDATE_CFG.get("mandate_registry", "configs/risk_mandates.json")
 
 ACTIVE_MANDATE: Optional[Dict[str, Any]] = None
 MANDATE_TAG = ""
@@ -187,7 +201,7 @@ def compile_master_hybrid_matrix(db_params: Dict[str, Any], timeframe: str,
     the target asset universe. Prioritizes local DuckDB vault, falling back to 
     Parquet or PostgreSQL if DuckDB is unavailable.
     """
-    instruments_file = 'instruments.json'
+    instruments_file = 'configs/instruments.json'
     if not os.path.exists(instruments_file):
         raise FileNotFoundError(f"[CRITICAL] Architecture map registry '{instruments_file}' missing.")
         
@@ -456,6 +470,40 @@ def compile_master_hybrid_matrix(db_params: Dict[str, Any], timeframe: str,
     return master_matrix.dropna(subset=[f'{asset}_close' for asset in active_universe if f'{asset}_close' in master_matrix.columns])
 
 
+STAGES = ("sandbox", "validation", "full")
+
+
+def resolve_stage_bounds(stage):
+    """(start, end) for a stage word, from the split manifest only.
+
+    start is "YYYY-MM-DD 00:00:00", end is "YYYY-MM-DD 23:59:00" so the
+    end day is fully included (the old config bounds used the same
+    format). "full" is the manifest history (sandbox start to holdout
+    end). "holdout" is refused: main.py cannot enforce the holdout
+    lock, so the holdout runs only through holdout.py (Stage 7).
+    """
+    if stage == "holdout":
+        raise ValueError(
+            "stage 'holdout' is refused in main.py: main.py reads "
+            "DuckDB directly and cannot enforce the holdout lock. "
+            "Run the holdout only through holdout.py (Stage 7).")
+    if stage not in STAGES:
+        raise ValueError(
+            "unknown stage %r; use one of %s" % (stage, ", ".join(STAGES)))
+    manifest = data_split.read_manifest()
+    parts = manifest.get("parts") or {}
+    if stage == "full":
+        history = manifest.get("history") or {}
+        start, end = history.get("start"), history.get("end")
+    else:
+        part = parts.get(stage) or {}
+        start, end = part.get("start"), part.get("end")
+    if not start or not end:
+        raise ValueError(
+            "split manifest has no dates for stage %r" % stage)
+    return start + " 00:00:00", end + " 23:59:00"
+
+
 def execute_standard_backtest_pass():
     """
     Executes a backtest pass with multi-mode and institutional risk mandate support:
@@ -469,9 +517,9 @@ def execute_standard_backtest_pass():
         print("     IGNITING V3.9 SINGLE-STRATEGY HIGH-SPEED JIT PRODUCTION BACKTEST     ")
     print("="*70 + "\n")
     
-    single_bounds = CONFIG.get("single_run_bounds", {})
-    start_date = single_bounds.get("start_date")
-    end_date = single_bounds.get("end_date")
+    start_date, end_date = resolve_stage_bounds(STAGE)
+    print(f"[STAGE] Running stage '{STAGE}': {start_date} to {end_date} "
+          f"(dates from split_manifest.json)")
 
     # Dynamic Warmup Configuration Resolution
     warmup_cfg = CONFIG.get("warmup_settings", {})
@@ -685,9 +733,9 @@ def execute_live_forward_tracking():
     print("="*70 + "\n")
     from mt5_shadow_broker import MT5ShadowBroker
     
-    live_config_path = 'config_live.json'
+    live_config_path = 'configs/config_live.json'
     if not os.path.exists(live_config_path):
-        raise FileNotFoundError("[CRITICAL] Live production config 'config_live.json' missing.")
+        raise FileNotFoundError("[CRITICAL] Live production config 'configs/config_live.json' missing.")
         
     with open(live_config_path, 'r') as f:
         live_cfg = json.load(f)
@@ -719,7 +767,7 @@ def execute_live_forward_tracking():
     live_mandate_cfg = live_cfg.get("investor_mandate", {})
     live_mandate_enabled = bool(live_mandate_cfg.get("enabled", False))
     live_selected_tier = str(live_mandate_cfg.get("selected_tier", "1"))
-    live_registry_file = live_mandate_cfg.get("mandate_registry", "risk_mandates.json")
+    live_registry_file = live_mandate_cfg.get("mandate_registry", "configs/risk_mandates.json")
 
     live_active_mandate = None
     live_scale = 1.0

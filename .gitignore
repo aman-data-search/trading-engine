@@ -1,0 +1,49 @@
+# Trading Engine — never push run files, state, or data.
+# Pushed: engine .py files at root, configs/, docs (.md at root).
+# Everything a run produces or needs locally stays out of the repo.
+
+# --- Run outputs (per-strategy runs, logs, reports) ---
+/runs/
+/logs/
+*_report*.json
+*_report*.txt
+validation_report_*.json
+validation_report_*.txt
+exploration_report_*.json
+exploration_report_*.txt
+single_run_*.csv
+
+# --- Drivers and verification scripts (kept locally, not part of the engine) ---
+/scripts/
+
+# --- State: split manifest, trial ledger, frozen variations ---
+split_manifest.json
+trial_ledger.json
+variations_*_frozen.json
+
+# --- Data: parquet files and the DuckDB vault (built locally, never pushed) ---
+/data/
+*.duckdb
+*.db
+*.parquet
+
+# --- Local tools and bundles (Muse's build/test helpers, reference zips) ---
+build_phase2_step1.py
+test_bar_artifact.py
+phase2_step1_check_data.zip
+approval-pings.jsonl
+*.zip
+
+# --- Python and environments ---
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.env
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vscode/
+*.swp

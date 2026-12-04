@@ -5,7 +5,7 @@
     "investor_mandate": {
         "enabled": false,
         "selected_tier": 3,
-        "mandate_registry": "risk_mandates.json",
+        "mandate_registry": "configs/risk_mandates.json",
         "_comment": "Institutional Segregated Managed Account (SMA) Risk Tier Mandate. Set enabled=false for unconstrained strategy baseline evaluation."
     },
     "warmup_settings": {
@@ -111,48 +111,6 @@
     "_comment_available_universe": "The single list of active instruments, in instruments.json order. Every strategy roster reads from this list; do not add a per-strategy target_assets list.",
     "benchmark_instrument": null,
     "_comment_benchmark_instrument": "Benchmark instrument for benchmark-adjusted metrics, or null to disable the benchmark. Step 9 leaves the benchmark disabled; null declares that state rather than implying it by absence.",
-    "data_split": {
-        "history": "2018-01-01 to 2026-12-03",
-        "fractions": {
-            "sandbox": 0.25,
-            "validation": 0.45,
-            "holdout": 0.3
-        },
-        "sandbox": {
-            "start_date": "2018-01-01",
-            "end_date": "2020-03-25"
-        },
-        "validation": {
-            "start_date": "2020-03-26",
-            "end_date": "2024-03-30"
-        },
-        "holdout": {
-            "start_date": "2024-03-31",
-            "end_date": "2026-12-03"
-        },
-        "embargo_days": 1,
-        "_comment": "Real history 2018-01-01 to 2026-12-03 (DuckDB data), split 25/45/30. The single source of truth for the split dates is split_manifest.json (written by data_split.py); these dates must match it, and validation.py refuses to run on a mismatch."
-    },
-    "single_run_bounds": {
-        "start_date": "2018-01-01 00:00:00",
-        "end_date": "2026-12-03 23:59:00",
-        "_comment_single_run_bounds": "Unified development timeline spanning Sandbox + Validation + Holdout (real history 2018-01-01 to 2026-12-03)"
-    },
-    "sandbox_bounds": {
-        "start_date": "2018-01-01 00:00:00",
-        "end_date": "2020-03-25 23:59:00",
-        "_comment": "Sandbox (exploration) split: January 1st, 2018 through March 25th, 2020"
-    },
-    "validation_bounds": {
-        "start_date": "2020-03-26 00:00:00",
-        "end_date": "2024-03-30 23:59:00",
-        "_comment": "Out-of-sample validation split: March 26th, 2020 through March 30th, 2024"
-    },
-    "holdout_bounds": {
-        "start_date": "2024-03-31 00:00:00",
-        "end_date": "2026-12-03 23:59:00",
-        "_comment": "Out-of-sample blind holdout split: March 31st, 2024 through December 3rd, 2026. Locked until Stage 7 unlocks it once."
-    },
     "portfolio_allocation": {
         "allocation_model": "INVERSE_VOLATILITY",
         "_comment_allocation_model": "Supported models: 'INVERSE_VOLATILITY', 'EQUAL_WEIGHT'",

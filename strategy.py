@@ -110,6 +110,12 @@ EXIT_REASON_NAMES = {EXIT_NONE: None, EXIT_SL: "SL", EXIT_TP: "TP", EXIT_TIME: "
 #   the current candle's close. The OR scan reads the six OR candles by
 #   minute arithmetic from the current candle, never a future candle.
 @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+# Phase 2 (Step 1): the five frozen Stage 5 variations are first-class
+# strategy classes below (Intraday_ORB_30_TP1x / _Confirm / _Entry1200 /
+# _NarrowOR / _OR15, type ids 2-6), each with its own JIT kernel path.
+# The dispatcher routes them in evaluate_strategy_step_levels.
+
+
 def _orb_range_jit(ohlc_window: np.ndarray, minute_et: int, bar_minutes: int,
                    or_start_et: int, or_end_et: int) -> Tuple[float, float, bool]:
     """Opening range of the current ET day, from the candle window.
@@ -581,6 +587,564 @@ class Intraday_ORB_30(Strategy):
 
 
 # ==============================================================================
+# PHASE 2 (STEP 1) — ORB-30 VARIATIONS AS FIRST-CLASS STRATEGIES
+# ==============================================================================
+# The five frozen Stage 5 variations, each its own strategy class with its
+# own type_id and its own JIT kernel path. Type ids follow variation order
+# (1 is the baseline Intraday_ORB_30 above):
+#   2 = V1 TP 1.0x — thin subclass: only tp_mult differs, inherits the kernel.
+#   3 = V2 confirm margin — own kernel: close > OR_High + 0.25 x OR_Width.
+#   4 = V3 entry ends 12:00 — thin subclass: only entry_end_et differs.
+#   5 = V4 skip OR_Width > 50 — own kernel: width filter on entry.
+#   6 = V5 15-minute OR — thin subclass: or_end_et / entry_start_et 585.
+# A thin subclass FORCES its defining parameters in pack_params and
+# __init__ (plain assignment, not setdefault): the caller's params carry
+# the baseline values (tp_mult 1.5, entry_end_et 840, ...), so a default
+# would never take effect. The class IS the variation; its defining
+# parameters are not overridable by accident. All other parameters flow
+# through unchanged. The dispatcher routes each type_id to its kernel
+# below; the engine's param matrix pads shorter vectors with zeros, so
+# the 13-length V2/V4 vectors need no engine change.
+# Stage 5 numbers these must reproduce exactly (validation_report_orb30):
+#   V1 643 trades / -$85.64 / PF 0.714, V2 512 / -$69.58 / 0.806,
+#   V3 577 / -$77.19 / 0.797, V4 80 / -$363.41 / 0.450,
+#   V5 737 / -$101.93 / 0.721.
+
+
+class Intraday_ORB_30_TP1x(Intraday_ORB_30):
+    """V1: take profit at 1.0x OR_Width instead of 1.5x.
+
+    Parameter-only change: the inherited kernel runs unchanged.
+    """
+    strategy_type_id = 2
+
+    def __init__(self, *args, **kwargs):
+        kwargs['tp_mult'] = 1.0
+        super().__init__(*args, **kwargs)
+
+    @classmethod
+    def pack_params(cls, params=None):
+        p = dict(params or {})
+        p['tp_mult'] = 1.0
+        return super().pack_params(p)
+
+
+class ORB30_VariantBase(Intraday_ORB_30):
+    """Shared Python-path helper for the rule-changing variants (V2, V4).
+
+    The JIT kernels below are per-class; this base exists only so the
+    Python fallback loop (generate_signal) behaves exactly like the JIT
+    path: the JIT kernel evaluates only once 120 five-minute candles have
+    accumulated, so the guard here is 120, not the base class's 10.
+    Not a strategy itself — subclasses set their own type_id.
+    """
+    strategy_type_id = 0
+
+    def generate_signal(self, current_bar: Dict[str, Any], allocated_equity: float) -> Dict[str, Any]:
+        close_p = current_bar.get('close')
+        if close_p is None or close_p <= 0.0 or np.isnan(close_p):
+            return {"target_units": 0.0, "stop_loss": None, "take_profit": None, "exit_reason": None}
+
+        open_p = current_bar.get('open', close_p)
+        high_p = current_bar.get('high', close_p)
+        low_p = current_bar.get('low', close_p)
+
+        # Stage 3 (Step 6): OHLC only — the bar buffer is 4 columns, no volume.
+        self.bar_buffer.append([float(open_p), float(high_p), float(low_p), float(close_p)])
+
+        # Variants run through the Python fallback loop, whose
+        # generate_signal would otherwise evaluate after 10 bars.
+        # The JIT kernel only evaluates once 120 five-minute candles
+        # have accumulated, so the guard is 120 here: a variant must
+        # behave exactly as the baseline would with the modified
+        # entry rule, with no day-1 artifact. The equivalence check
+        # in main() proves the two paths agree.
+        if len(self.bar_buffer) < 120:
+            return {"target_units": 0.0, "stop_loss": None, "take_profit": None, "exit_reason": None}
+
+        ts = current_bar.get('timestamp')
+        dt = pd.to_datetime(ts)
+        dt_et = dt.tz_localize('UTC').tz_convert('America/New_York') if dt.tz is None else dt.tz_convert('America/New_York')
+
+        minute_et = dt_et.hour * 60 + dt_et.minute
+        day_id = dt_et.year * 10000 + dt_et.month * 100 + dt_et.day
+
+        ohlc_arr = np.array(list(self.bar_buffer), dtype=np.float64)
+
+        new_state, target_u, exit_reason, stop_loss, take_profit = self.evaluate_jit(
+            close_price=float(close_p),
+            ohlc_window=ohlc_arr,
+            position_state=self.position_state,
+            current_units=self.current_units,
+            allocated_equity=float(allocated_equity),
+            params=self.param_vector,
+            minute_et=minute_et,
+            curr_day_id=day_id
+        )
+
+        self.position_state = new_state
+        self.current_units = target_u
+        # Stage 3 (Step 6): the payload carries the actual SL / TP levels for
+        # the open position — never None while a position is open. Flat bars
+        # report None. exit_reason is "SL" / "TP" / "TIME_EXIT" on the bar
+        # whose decision closed the position, else None.
+        return {"target_units": self.current_units,
+                "stop_loss": float(stop_loss) if stop_loss > 0.0 else None,
+                "take_profit": float(take_profit) if take_profit > 0.0 else None,
+                "exit_reason": EXIT_REASON_NAMES.get(exit_reason)}
+
+
+class Intraday_ORB_30_Confirm(ORB30_VariantBase):
+    """V2: entry needs close > OR_High + 0.25x OR_Width.
+
+    Own JIT kernel: the base kernel with only the entry condition
+    changed. The margin lives in the param vector (params[12]), set
+    from this class attribute by pack_params.
+    """
+    strategy_type_id = 3
+    confirm_margin = 0.25
+
+    @classmethod
+    def pack_params(cls, params=None):
+        lookback, vec = super().pack_params(params)
+        extra = np.array([float(cls.confirm_margin)], dtype=np.float64)
+        return lookback, np.concatenate([vec, extra])
+
+    @staticmethod
+    @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+    def evaluate_jit(close_price: float,
+                     ohlc_window: np.ndarray,
+                     position_state: int,
+                     current_units: float,
+                     allocated_equity: float,
+                     params: np.ndarray,
+                     minute_et: int,
+                     curr_day_id: int) -> Tuple[int, float, int, float, float]:
+        """
+        Numba-accelerated Intraday ORB-30 Confirm (V2) evaluation kernel.
+        ohlc_window columns: 0: Open, 1: High, 2: Low, 3: Close (OHLC only,
+        Section 3.9 — no volume column). All clocks are ET minutes from
+        midnight (0 to 1439); the spec is written in ET, so no CT conversion.
+        Returns: (new_state, target_units, exit_reason, stop_loss, take_profit).
+        exit_reason is EXIT_NONE / EXIT_SL / EXIT_TP / EXIT_TIME; stop_loss and
+        take_profit are the OR levels for the open position, 0.0 when flat.
+        """
+        if minute_et < 0 or close_price <= 0.0 or np.isnan(close_price):
+            return position_state, current_units, EXIT_NONE, 0.0, 0.0
+
+        or_start_et = int(params[0])                # 570 (09:30 ET)
+        or_end_et = int(params[1])                  # 600 (10:00 ET)
+        entry_start_et = int(params[2])             # 600 (10:00 ET)
+        entry_end_et = int(params[3])               # 840 (14:00 ET)
+        time_exit_et = int(params[4])               # 930 (15:30 ET)
+        risk_pct = params[5]                        # 0.01 (1.0%)
+        tp_mult = params[6]                         # 1.5x OR_Width
+        bar_minutes = int(params[7]) if len(params) > 7 and params[7] > 0.0 else 5
+        max_trades_daily = int(params[8])           # 1
+        point_val = params[9]                       # 1.0 ($/pt on US100.cash)
+        lot_step = float(params[10]) if len(params) > 10 and params[10] > 0.0 else 0.01
+        leverage = float(params[11]) if len(params) > 11 and params[11] > 0.0 else 1.0
+        confirm_margin = float(params[12]) if len(params) > 12 else 0.0
+
+        # ----------------------------------------------------------------------
+        # COLLISION-FREE 64-BIT INTEGER STATE PACKING SCHEMA (ET minutes):
+        # position_state = (stored_day * 100_000_000)
+        #                + (entry_minute_et * 100)
+        #                + (trades_today * 10)
+        #                + state_code
+        # entry_minute_et: 0..1439 (ET minute of entry signal candle)
+        # state_code: 0 = Flat/Ready, 1 = Long Active, 2 = Exited/Blocked for Day
+        # ----------------------------------------------------------------------
+        today_code = curr_day_id % 10000
+        stored_day = position_state // 100_000_000
+        rem = position_state % 100_000_000
+        entry_minute_et = rem // 100
+        rem2 = rem % 100
+        trades_today = rem2 // 10
+        state_code = rem2 % 10
+
+        # Session reset on calendar day boundary with forced liquidation of open positions
+        if stored_day != today_code:
+            stored_day = today_code
+            trades_today = 0
+            entry_minute_et = 0
+            if state_code == 1:
+                state_code = 2
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + state_code)
+                # Overnight carry flattened at the day boundary: a time exit.
+                # (Unreachable in practice: the 15:30 ET time exit closes
+                # every position the same day; this is the safety net.)
+                return new_state, 0.0, EXIT_TIME, 0.0, 0.0
+            state_code = 0
+
+        n_bars = ohlc_window.shape[0]
+        # The OR scan needs the six OR candles plus the current candle.
+        if n_bars < 7:
+            new_state = (stored_day * 100_000_000
+                         + entry_minute_et * 100
+                         + trades_today * 10
+                         + state_code)
+            return new_state, current_units, EXIT_NONE, 0.0, 0.0
+
+        # ----------------------------------------------------------------------
+        # ACTIVE POSITION MANAGEMENT (OR-LOCKED TP / SL, TIME EXIT)
+        # ----------------------------------------------------------------------
+        if state_code == 1:
+            # 1. Hard time exit: first candle evaluated at or after 15:30 ET,
+            #    checked before TP / SL on that candle (engine convention).
+            #    The pre-session guard covers an overnight carry.
+            if minute_et >= time_exit_et or minute_et < or_start_et:
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + 2)
+                return new_state, 0.0, EXIT_TIME, 0.0, 0.0
+
+            # 2. Recompute the day's OR levels from the window (the levels
+            #    are OR-anchored, not entry-price-anchored).
+            or_high, or_low, or_found = _orb_range_jit(
+                ohlc_window, minute_et, bar_minutes, or_start_et, or_end_et)
+            if not or_found:
+                # Defensive: entry required the OR, so the same-day OR stays
+                # in the window while a position is open. Flatten rather than
+                # hold a position with no levels.
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + 2)
+                return new_state, 0.0, EXIT_TIME, 0.0, 0.0
+
+            or_width = or_high - or_low
+            static_tp = or_high + (tp_mult * or_width)
+            static_sl = or_low
+
+            # 3. Take profit (checked before stop loss; TP > SL always since
+            #    OR_Width > 0, so the two can never fire together).
+            if close_price >= static_tp:
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + 2)
+                return new_state, 0.0, EXIT_TP, static_sl, static_tp
+
+            # 4. Stop loss.
+            if close_price <= static_sl:
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + 2)
+                return new_state, 0.0, EXIT_SL, static_sl, static_tp
+
+            # Hold position with locked entry_minute_et preserved.
+            new_state = (stored_day * 100_000_000
+                         + entry_minute_et * 100
+                         + trades_today * 10
+                         + 1)
+            return new_state, current_units, EXIT_NONE, static_sl, static_tp
+
+        # ----------------------------------------------------------------------
+        # ENTRY SIGNAL GENERATION (LONG ONLY)
+        # ----------------------------------------------------------------------
+        # Time Window Gate: 10:00 ET <= minute_et < 14:00 ET (600 <= m < 840).
+        # The 14:00 candle itself is outside the window: "until 14:00:00 ET"
+        # means the last eligible candle is the 13:55 candle (closes 14:00).
+        # Execution Gate: trades_today < max_trades_daily (1) and state_code == 0.
+        if (entry_start_et <= minute_et < entry_end_et) and (trades_today < max_trades_daily) and (state_code == 0):
+            or_high, or_low, or_found = _orb_range_jit(
+                ohlc_window, minute_et, bar_minutes, or_start_et, or_end_et)
+            if or_found:
+                or_width = or_high - or_low
+                # A flat opening range (width 0) has no breakout to trade
+                # and would divide by zero in sizing.
+                if or_width > 0.0 and close_price > or_high + confirm_margin * or_width:
+                    # Spec sizing: 1.0% equity risk; dollar risk per contract
+                    # = OR_Width x Point_Value; size = max(1, floor(budget /
+                    # dollar risk per contract)).
+                    dollar_risk_per_unit = or_width * point_val
+                    # allocated_equity is leveraged buying power (equity x
+                    # leverage); the spec's 1% risk is on true equity.
+                    cash_risk_budget = allocated_equity * risk_pct / leverage
+                    raw_units = math.floor(cash_risk_budget / dollar_risk_per_unit) if dollar_risk_per_unit > 0.0 else 0.0
+                    spec_size = raw_units if raw_units > 1.0 else 1.0
+
+                    # Purchasing-power cap (engine plumbing — see the class
+                    # header): the spec size implies ~2.5x notional at the
+                    # median OR width. Cap the requested size at 0.99 x
+                    # allocated_equity / close, floored to lot_step
+                    # (allocated_equity already includes leverage), so the
+                    # fill is the size the account can actually hold
+                    # instead of a silent governor scale-down.
+                    target_u = spec_size
+                    if allocated_equity > 0.0:
+                        max_cap_units = math.floor(((allocated_equity * 0.99) / close_price) / lot_step) * lot_step
+                        if target_u > max_cap_units:
+                            target_u = max_cap_units
+                    else:
+                        target_u = 0.0
+
+                    if target_u >= lot_step:
+                        # Levels set at entry (Section 3.5): SL = OR_Low,
+                        # TP = OR_High + 1.5 x OR_Width.
+                        entry_sl = or_low
+                        entry_tp = or_high + (tp_mult * or_width)
+
+                        trades_today += 1
+                        new_state = (stored_day * 100_000_000
+                                     + minute_et * 100
+                                     + trades_today * 10
+                                     + 1)
+                        return new_state, target_u, EXIT_NONE, entry_sl, entry_tp
+
+        new_state = (stored_day * 100_000_000
+                     + entry_minute_et * 100
+                     + trades_today * 10
+                     + state_code)
+        return new_state, 0.0, EXIT_NONE, 0.0, 0.0
+
+
+class Intraday_ORB_30_Entry1200(Intraday_ORB_30):
+    """V3: the entry window ends at 12:00 ET instead of 14:00 ET.
+
+    Parameter-only change: the inherited kernel runs unchanged.
+    """
+    strategy_type_id = 4
+
+    def __init__(self, *args, **kwargs):
+        kwargs['entry_end_et'] = 720
+        super().__init__(*args, **kwargs)
+
+    @classmethod
+    def pack_params(cls, params=None):
+        p = dict(params or {})
+        p['entry_end_et'] = 720
+        return super().pack_params(p)
+
+
+class Intraday_ORB_30_NarrowOR(ORB30_VariantBase):
+    """V4: skip days with OR_Width > 50 points.
+
+    Own JIT kernel: the base kernel with only the entry condition
+    changed. The cap lives in the param vector (params[12]), set
+    from this class attribute by pack_params.
+    """
+    strategy_type_id = 5
+    max_or_width = 50.0
+
+    @classmethod
+    def pack_params(cls, params=None):
+        lookback, vec = super().pack_params(params)
+        extra = np.array([float(cls.max_or_width)], dtype=np.float64)
+        return lookback, np.concatenate([vec, extra])
+
+    @staticmethod
+    @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+    def evaluate_jit(close_price: float,
+                     ohlc_window: np.ndarray,
+                     position_state: int,
+                     current_units: float,
+                     allocated_equity: float,
+                     params: np.ndarray,
+                     minute_et: int,
+                     curr_day_id: int) -> Tuple[int, float, int, float, float]:
+        """
+        Numba-accelerated Intraday ORB-30 Narrow OR (V4) evaluation kernel.
+        ohlc_window columns: 0: Open, 1: High, 2: Low, 3: Close (OHLC only,
+        Section 3.9 — no volume column). All clocks are ET minutes from
+        midnight (0 to 1439); the spec is written in ET, so no CT conversion.
+        Returns: (new_state, target_units, exit_reason, stop_loss, take_profit).
+        exit_reason is EXIT_NONE / EXIT_SL / EXIT_TP / EXIT_TIME; stop_loss and
+        take_profit are the OR levels for the open position, 0.0 when flat.
+        """
+        if minute_et < 0 or close_price <= 0.0 or np.isnan(close_price):
+            return position_state, current_units, EXIT_NONE, 0.0, 0.0
+
+        or_start_et = int(params[0])                # 570 (09:30 ET)
+        or_end_et = int(params[1])                  # 600 (10:00 ET)
+        entry_start_et = int(params[2])             # 600 (10:00 ET)
+        entry_end_et = int(params[3])               # 840 (14:00 ET)
+        time_exit_et = int(params[4])               # 930 (15:30 ET)
+        risk_pct = params[5]                        # 0.01 (1.0%)
+        tp_mult = params[6]                         # 1.5x OR_Width
+        bar_minutes = int(params[7]) if len(params) > 7 and params[7] > 0.0 else 5
+        max_trades_daily = int(params[8])           # 1
+        point_val = params[9]                       # 1.0 ($/pt on US100.cash)
+        lot_step = float(params[10]) if len(params) > 10 and params[10] > 0.0 else 0.01
+        leverage = float(params[11]) if len(params) > 11 and params[11] > 0.0 else 1.0
+        max_or_width = float(params[12]) if len(params) > 12 else 0.0
+
+        # ----------------------------------------------------------------------
+        # COLLISION-FREE 64-BIT INTEGER STATE PACKING SCHEMA (ET minutes):
+        # position_state = (stored_day * 100_000_000)
+        #                + (entry_minute_et * 100)
+        #                + (trades_today * 10)
+        #                + state_code
+        # entry_minute_et: 0..1439 (ET minute of entry signal candle)
+        # state_code: 0 = Flat/Ready, 1 = Long Active, 2 = Exited/Blocked for Day
+        # ----------------------------------------------------------------------
+        today_code = curr_day_id % 10000
+        stored_day = position_state // 100_000_000
+        rem = position_state % 100_000_000
+        entry_minute_et = rem // 100
+        rem2 = rem % 100
+        trades_today = rem2 // 10
+        state_code = rem2 % 10
+
+        # Session reset on calendar day boundary with forced liquidation of open positions
+        if stored_day != today_code:
+            stored_day = today_code
+            trades_today = 0
+            entry_minute_et = 0
+            if state_code == 1:
+                state_code = 2
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + state_code)
+                # Overnight carry flattened at the day boundary: a time exit.
+                # (Unreachable in practice: the 15:30 ET time exit closes
+                # every position the same day; this is the safety net.)
+                return new_state, 0.0, EXIT_TIME, 0.0, 0.0
+            state_code = 0
+
+        n_bars = ohlc_window.shape[0]
+        # The OR scan needs the six OR candles plus the current candle.
+        if n_bars < 7:
+            new_state = (stored_day * 100_000_000
+                         + entry_minute_et * 100
+                         + trades_today * 10
+                         + state_code)
+            return new_state, current_units, EXIT_NONE, 0.0, 0.0
+
+        # ----------------------------------------------------------------------
+        # ACTIVE POSITION MANAGEMENT (OR-LOCKED TP / SL, TIME EXIT)
+        # ----------------------------------------------------------------------
+        if state_code == 1:
+            # 1. Hard time exit: first candle evaluated at or after 15:30 ET,
+            #    checked before TP / SL on that candle (engine convention).
+            #    The pre-session guard covers an overnight carry.
+            if minute_et >= time_exit_et or minute_et < or_start_et:
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + 2)
+                return new_state, 0.0, EXIT_TIME, 0.0, 0.0
+
+            # 2. Recompute the day's OR levels from the window (the levels
+            #    are OR-anchored, not entry-price-anchored).
+            or_high, or_low, or_found = _orb_range_jit(
+                ohlc_window, minute_et, bar_minutes, or_start_et, or_end_et)
+            if not or_found:
+                # Defensive: entry required the OR, so the same-day OR stays
+                # in the window while a position is open. Flatten rather than
+                # hold a position with no levels.
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + 2)
+                return new_state, 0.0, EXIT_TIME, 0.0, 0.0
+
+            or_width = or_high - or_low
+            static_tp = or_high + (tp_mult * or_width)
+            static_sl = or_low
+
+            # 3. Take profit (checked before stop loss; TP > SL always since
+            #    OR_Width > 0, so the two can never fire together).
+            if close_price >= static_tp:
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + 2)
+                return new_state, 0.0, EXIT_TP, static_sl, static_tp
+
+            # 4. Stop loss.
+            if close_price <= static_sl:
+                new_state = (stored_day * 100_000_000
+                             + trades_today * 10
+                             + 2)
+                return new_state, 0.0, EXIT_SL, static_sl, static_tp
+
+            # Hold position with locked entry_minute_et preserved.
+            new_state = (stored_day * 100_000_000
+                         + entry_minute_et * 100
+                         + trades_today * 10
+                         + 1)
+            return new_state, current_units, EXIT_NONE, static_sl, static_tp
+
+        # ----------------------------------------------------------------------
+        # ENTRY SIGNAL GENERATION (LONG ONLY)
+        # ----------------------------------------------------------------------
+        # Time Window Gate: 10:00 ET <= minute_et < 14:00 ET (600 <= m < 840).
+        # The 14:00 candle itself is outside the window: "until 14:00:00 ET"
+        # means the last eligible candle is the 13:55 candle (closes 14:00).
+        # Execution Gate: trades_today < max_trades_daily (1) and state_code == 0.
+        if (entry_start_et <= minute_et < entry_end_et) and (trades_today < max_trades_daily) and (state_code == 0):
+            or_high, or_low, or_found = _orb_range_jit(
+                ohlc_window, minute_et, bar_minutes, or_start_et, or_end_et)
+            if or_found:
+                or_width = or_high - or_low
+                # A flat opening range (width 0) has no breakout to trade
+                # and would divide by zero in sizing.
+                if or_width > 0.0 and close_price > or_high and (max_or_width <= 0.0 or or_width <= max_or_width):
+                    # Spec sizing: 1.0% equity risk; dollar risk per contract
+                    # = OR_Width x Point_Value; size = max(1, floor(budget /
+                    # dollar risk per contract)).
+                    dollar_risk_per_unit = or_width * point_val
+                    # allocated_equity is leveraged buying power (equity x
+                    # leverage); the spec's 1% risk is on true equity.
+                    cash_risk_budget = allocated_equity * risk_pct / leverage
+                    raw_units = math.floor(cash_risk_budget / dollar_risk_per_unit) if dollar_risk_per_unit > 0.0 else 0.0
+                    spec_size = raw_units if raw_units > 1.0 else 1.0
+
+                    # Purchasing-power cap (engine plumbing — see the class
+                    # header): the spec size implies ~2.5x notional at the
+                    # median OR width. Cap the requested size at 0.99 x
+                    # allocated_equity / close, floored to lot_step
+                    # (allocated_equity already includes leverage), so the
+                    # fill is the size the account can actually hold
+                    # instead of a silent governor scale-down.
+                    target_u = spec_size
+                    if allocated_equity > 0.0:
+                        max_cap_units = math.floor(((allocated_equity * 0.99) / close_price) / lot_step) * lot_step
+                        if target_u > max_cap_units:
+                            target_u = max_cap_units
+                    else:
+                        target_u = 0.0
+
+                    if target_u >= lot_step:
+                        # Levels set at entry (Section 3.5): SL = OR_Low,
+                        # TP = OR_High + 1.5 x OR_Width.
+                        entry_sl = or_low
+                        entry_tp = or_high + (tp_mult * or_width)
+
+                        trades_today += 1
+                        new_state = (stored_day * 100_000_000
+                                     + minute_et * 100
+                                     + trades_today * 10
+                                     + 1)
+                        return new_state, target_u, EXIT_NONE, entry_sl, entry_tp
+
+        new_state = (stored_day * 100_000_000
+                     + entry_minute_et * 100
+                     + trades_today * 10
+                     + state_code)
+        return new_state, 0.0, EXIT_NONE, 0.0, 0.0
+
+
+class Intraday_ORB_30_OR15(Intraday_ORB_30):
+    """V5: a 15-minute opening range (09:30-09:45 ET) instead of 30 minutes.
+
+    Parameter-only change: the inherited kernel runs unchanged.
+    """
+    strategy_type_id = 6
+
+    def __init__(self, *args, **kwargs):
+        kwargs['or_end_et'] = 585
+        kwargs['entry_start_et'] = 585
+        super().__init__(*args, **kwargs)
+
+    @classmethod
+    def pack_params(cls, params=None):
+        p = dict(params or {})
+        p['or_end_et'] = 585
+        p['entry_start_et'] = 585
+        return super().pack_params(p)
+
+
+# ==============================================================================
 # UNIVERSAL STRATEGY METADATA RESOLVER
 # ==============================================================================
 def resolve_strategy_meta(strategy_target: Any, params: Optional[Dict[str, Any]] = None) -> Tuple[int, int, np.ndarray]:
@@ -633,6 +1197,11 @@ def resolve_strategy_intraday_flag(strategy_target: Any) -> bool:
 
 # Module-level static pointers for direct JIT execution
 _intraday_orb_30_eval = Intraday_ORB_30.evaluate_jit
+_intraday_orb_30_tp1x_eval = Intraday_ORB_30_TP1x.evaluate_jit
+_intraday_orb_30_confirm_eval = Intraday_ORB_30_Confirm.evaluate_jit
+_intraday_orb_30_entry1200_eval = Intraday_ORB_30_Entry1200.evaluate_jit
+_intraday_orb_30_narrow_eval = Intraday_ORB_30_NarrowOR.evaluate_jit
+_intraday_orb_30_or15_eval = Intraday_ORB_30_OR15.evaluate_jit
 
 
 @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
@@ -654,6 +1223,31 @@ def evaluate_strategy_step_levels(strat_type: int,
     """
     if strat_type == 1:
         return _intraday_orb_30_eval(
+            close_price, ohlc_window, position_state, current_units,
+            allocated_equity, params, minute_et, day_et
+        )
+    if strat_type == 2:
+        return _intraday_orb_30_tp1x_eval(
+            close_price, ohlc_window, position_state, current_units,
+            allocated_equity, params, minute_et, day_et
+        )
+    if strat_type == 3:
+        return _intraday_orb_30_confirm_eval(
+            close_price, ohlc_window, position_state, current_units,
+            allocated_equity, params, minute_et, day_et
+        )
+    if strat_type == 4:
+        return _intraday_orb_30_entry1200_eval(
+            close_price, ohlc_window, position_state, current_units,
+            allocated_equity, params, minute_et, day_et
+        )
+    if strat_type == 5:
+        return _intraday_orb_30_narrow_eval(
+            close_price, ohlc_window, position_state, current_units,
+            allocated_equity, params, minute_et, day_et
+        )
+    if strat_type == 6:
+        return _intraday_orb_30_or15_eval(
             close_price, ohlc_window, position_state, current_units,
             allocated_equity, params, minute_et, day_et
         )
@@ -703,8 +1297,8 @@ class BaselineRegistrationError(ValueError):
 
 
 def _instruments_registry_path():
-    """instruments.json next to this module (repo root when run from the repo)."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "instruments.json")
+    """instruments.json in configs/."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "instruments.json")
 
 
 def resolve_instrument_economics(symbol, instruments_path=None):

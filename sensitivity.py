@@ -232,7 +232,7 @@ def run_sensitivity_pipeline(manifest_path=None):
 
     t_start = time.perf_counter()
 
-    with open('config_backtest.json', 'r') as f: 
+    with open('configs/config_backtest.json', 'r') as f: 
         config = json.load(f)
         
     sim_settings = config.get("simulation_settings", {})

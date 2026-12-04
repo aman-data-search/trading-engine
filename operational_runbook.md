@@ -90,7 +90,7 @@ the new one is verified.
    Return real SL / TP levels, never `None`.
 2. Run the smoke test only: a short run on a small slice of sandbox data.
    ```bash
-   python main.py config_backtest.json
+   python main.py configs/config_backtest.json validation
    ```
    Check: the code runs without error, signals trigger when the spec says
    they should, and both logs are written — the original trade log and
@@ -129,7 +129,7 @@ within the 3–5 variations. One mechanism gets 3–5 trials only.
 **When:** After Stage 4 approval. Validation only.
 
 **Steps:**
-1. Check `config_backtest.json`: validation dates from the split manifest,
+1. Check the split manifest: validation dates come from it, not the config,
    baseline name, and the variation list in order.
 2. Run:
    ```bash
@@ -202,7 +202,7 @@ within the 3–5 variations. One mechanism gets 3–5 trials only.
 1. Ingest its M1 data as `data/<symbol>.parquet` (OHLC + timestamp only).
 2. Add its entry to `instruments.json` — `db_symbol`, table, asset class,
    contract size, volume limits, session.
-3. Add it to `target_assets` in `config_backtest.json`.
+3. Add it to `target_assets` in `configs/config_backtest.json`.
 4. Re-run `duckdb_ingest.py` and check the metadata report. It needs
    enough history for the Stage 2 split gate.
 
@@ -215,13 +215,13 @@ within the 3–5 variations. One mechanism gets 3–5 trials only.
 
 **Never:** Hardcode an instrument name, `db_symbol`, contract size, or
 point value in a `.py` file. All of it comes from `instruments.json`
-plus `config_backtest.json`.
+plus `configs/config_backtest.json`.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| `run_analysis.py` says the trade log is missing | Backtest did not run, or the file prefix changed | Re-run `main.py config_backtest.json` and check `logs/` |
+| `run_analysis.py` says the trade log is missing | Backtest did not run, or the file prefix changed | Re-run `main.py configs/config_backtest.json validation` and check `logs/` |
 | Strategy returns no trades | Split dates wrong, instrument not in `target_assets`, or entry never triggers on that data | Check the split manifest, `instruments.json`, and the smoke test |
 | Label is empty on a closed trade | An exit fired that is not in the spec's exit set, or the close was a forced flatten | Check the exit set in the spec and the flatten logic in `trading_engine.py` |
 | Holdout refuses to run | Holdout already used for this family, or strategy not frozen | Check the Trial Ledger. Do not force a second run. |

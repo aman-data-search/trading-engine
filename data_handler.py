@@ -148,8 +148,8 @@ BAR_COLUMNS = ["timestamp", "open", "high", "low", "close"]
 
 
 def _default_instruments_path():
-    """instruments.json next to this module (repo root when run from the repo)."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "instruments.json")
+    """instruments.json in configs/."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "instruments.json")
 
 
 def _table_names_from_registry(instruments_path=None):
@@ -211,6 +211,12 @@ class SplitAwareDataLoader:
         else:
             raise ValueError("Pass a DuckDB connection or a db_path")
 
+        # UTC rule: every timestamp the engine sees is UTC. DuckDB reads
+        # naive timestamps in the session timezone, so pin this connection
+        # to UTC - reads and query dates alike. Same approach as
+        # duckdb_ingest.py already uses.
+        self.connection.execute("SET TimeZone = 'UTC';")
+
     def close(self):
         """Close the connection, but only if this loader opened it."""
         if self._own_connection and self.connection is not None:
@@ -222,14 +228,21 @@ class SplitAwareDataLoader:
         return self._manifest
 
     def _part_bounds(self, part):
-        """(start, end) datetimes covering the whole days of a part."""
-        from datetime import datetime, time, timedelta
+        """(start, end) datetimes covering the whole days of a part.
+
+        Returned as timezone-aware UTC: a manifest date means midnight
+        UTC at the start of that date, explicitly, so no consumer can
+        read it in another timezone.
+        """
+        from datetime import datetime, time, timedelta, timezone
         split = data_split.split_from_manifest(self._manifest)
         if part not in split:
             raise ValueError("Unknown part %r; expected one of %s"
                              % (part, sorted(split.keys())))
-        start = datetime.combine(split[part]["start"], time.min)
-        end = datetime.combine(split[part]["end"] + timedelta(days=1), time.min)
+        start = datetime.combine(split[part]["start"], time.min,
+                                 tzinfo=timezone.utc)
+        end = datetime.combine(split[part]["end"] + timedelta(days=1),
+                               time.min, tzinfo=timezone.utc)
         return start, end
 
     def _query_bars(self, table_name, start, end):

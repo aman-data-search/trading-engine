@@ -84,7 +84,7 @@ import copy
 import json
 import math
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -145,14 +145,20 @@ def load_holdout_bars(loader, symbol):
 # OHLC + timestamp only rule, same time-ordering rule.
 
 def _to_datetime(value):
-    """A timestamp value to a naive datetime."""
+    """A timestamp value to a naive UTC datetime.
+
+    Timezone-aware inputs are converted to UTC FIRST: stripping the tz
+    without converting keeps the session-timezone clock reading.
+    """
     if isinstance(value, datetime):
-        return value.replace(tzinfo=None)
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
     ts = pd.to_datetime(value)
     if hasattr(ts, "to_pydatetime"):
         ts = ts.to_pydatetime()
     if isinstance(ts, datetime) and ts.tzinfo is not None:
-        ts = ts.replace(tzinfo=None)
+        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
     return ts
 
 
@@ -545,9 +551,11 @@ def run_holdout(loader, symbol, strategy, params, validation_report=None,
     dict (see trial_ledger); when given, the strategy must already be
     registered in it, a family whose holdout is already used is refused
     before anything is unlocked, and a completed run marks the holdout
-    used and writes a Stage 7 stage entry. ``config_path`` /
-    ``manifest_path`` optionally cross-check the config dates against
-    the split manifest. ``logs_dir`` / ``file_prefix`` optionally write
+    used and writes a Stage 7 stage entry. ``config_path`` optionally
+    checks the symbol is in the config target_assets list;
+    ``manifest_path`` is the manifest for the holdout state machine
+    (unlock once, read once). Dates come only from the manifest.
+    ``logs_dir`` / ``file_prefix`` optionally write
     the run's labelled log (Step 8 writer).
 
     Order of operations, and what each refusal protects:
@@ -555,7 +563,7 @@ def run_holdout(loader, symbol, strategy, params, validation_report=None,
     2. Ledger pre-check: unregistered strategy, or a family whose
        holdout is already used, is refused before the manifest is
        touched — a second run never gets as far as unlocking.
-    3. Config / manifest cross-check, when paths are given.
+    3. Config symbol check, when a path is given.
     4. Manifest state: "used" refuses; "locked" is unlocked once here;
        "unlocked" (unlocked earlier, never read) proceeds, and the
        report records that it was already unlocked — the loader's
@@ -595,14 +603,13 @@ def run_holdout(loader, symbol, strategy, params, validation_report=None,
         dataset_key = "%s:%s:holdout" % (symbol, timeframe)
         trial_ledger.record_dataset_use(ledger, strategy_id, dataset_key)
 
-    # 3. Config / manifest cross-check, when paths are given.
+    # 3. Config symbol check, when a path is given. Dates come only
+    # from the manifest; there is no config copy to cross-check.
     config = None
     manifest = None
-    if config_path is not None or manifest_path is not None:
+    if config_path is not None:
         try:
             config = validation_module.load_validation_config(config_path)
-            manifest = data_split.read_manifest(manifest_path)
-            validation_module.check_config_matches_manifest(config, manifest)
         except validation_module.ValidationError as exc:
             raise HoldoutError(str(exc)) from exc
         if symbol not in config["target_assets"]:
@@ -702,7 +709,6 @@ def run_holdout(loader, symbol, strategy, params, validation_report=None,
         "params": copy.deepcopy(params_used),
         "params_unchanged": params_used == params_before and params == params_before,
         "config": config,
-        "manifest_matches_config": True if config is not None else None,
         "manifest_was_already_unlocked": manifest_was_already_unlocked,
         "result": result,
         "validation": validation_summary,
