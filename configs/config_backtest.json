@@ -128,5 +128,19 @@
         "equity_circuit_breaker_usd": 0.0,
         "_comment_equity_circuit_breaker_usd": "Emergency macro capital protection floor. Set to 0.0 to completely deactivate the firewall.",
         "_comment_friction_per_trade_percentage": "5 bps per side = 10 bps round trip, per Aman 2026-12-04 (was 10 bps/side, 20 bps round trip)."
+    },
+    "backtest_dates": {
+        "sandbox": {
+            "start": "2018-01-01",
+            "end": "2020-03-25"
+        },
+        "validation": {
+            "start": "2020-03-26",
+            "end": "2024-03-30"
+        },
+        "full": {
+            "start": "2018-01-01",
+            "end": "2026-12-03"
+        }
     }
 }

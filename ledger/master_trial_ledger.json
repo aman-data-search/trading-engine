@@ -1,0 +1,59 @@
+{
+  "created": "2026-12-08",
+  "families": {
+    "large-overnight-order-backlogs-restricted-to-tra-d30a358e": {
+      "completed": "2026-12-08",
+      "died_at_stage": 4,
+      "family_id": "large-overnight-order-backlogs-restricted-to-tra-d30a358e",
+      "holdout_used": true,
+      "instruments": [
+        "BTCUSD",
+        "EURUSD",
+        "US100.cash",
+        "USDJPY",
+        "USOIL.cash",
+        "XAUUSD"
+      ],
+      "mechanism": "large overnight order backlogs restricted to trading at cash open create an inventory imbalance in the first 30 minutes that cannot be absorbed immediately, driving directional momentum into the remainder of the session[cite: 1]. momentum / slow information diffusion & institutional execution slicing[cite: 1]",
+      "spec_file": "ledger/specs/intraday-opening-range-imbalance-drift-orb-30_baseline.md",
+      "stages": {
+        "1": {
+          "note": "Registered as baseline version; trial count 0.",
+          "outcome": "registered"
+        },
+        "4": {
+          "note": "KILLED at Stage 4 (entry search): baseline entry has no edge on any momentum instrument (best 20-bar net -0.297 R on USOIL.cash); Iteration 1 (4 entries) best I1-D prior-day high breakout (-0.230 R); Iteration 2 (4 entries) best I2-B afternoon breakout (-0.038 R). No variations created. Trial count unchanged. Holdout unspent.",
+          "outcome": "killed"
+        },
+        "5": {
+          "expectancy": -70.06092660655165,
+          "n_trades": 643,
+          "note": "Stage 5: validated baseline on US100.cash (validation 2020-03-26 to 2024-03-28), 643 trades, expectancy -70.06, profit factor 0.807, total PnL -45049.18, recall 0.954. Baseline fails the Stage 5 gate (expectancy -70.0609 is not positive; profit factor 0.807 is not greater than 1.0). No variations \u2014 ORB-30 was killed at Stage 4, walkthrough machinery test only. Trial count unchanged (0). Holdout unspent.",
+          "outcome": "failed",
+          "profit_factor": 0.8074127841653386,
+          "recall": 0.9538461538461539,
+          "total_pnl": -45049.17580801271
+        },
+        "6": {
+          "monte_carlo_p_value": 0.06,
+          "note": "Stage 6: sensitivity FAIL; Monte Carlo FAIL (M1 FAIL, M2 FAIL, M3 FAIL, p=0.0600); overall FAIL. Trial count unchanged.",
+          "outcome": "fail"
+        },
+        "7": {
+          "comparison": "holdout collapsed against validation: profit factor below 1.0",
+          "expectancy": -115.06704959237355,
+          "n_trades": 437,
+          "note": "Stage 7: holdout run once on US100.cash (868838 bars, 437 closed trades, expectancy -115.067, profit factor 0.672); holdout marked used.",
+          "outcome": "collapsed",
+          "profit_factor": 0.6715847957843418,
+          "recall": 0.9714285714285714,
+          "total_pnl": -50284.30067186724
+        }
+      },
+      "status": "killed",
+      "strategy_id": "intraday-opening-range-imbalance-drift-orb-30",
+      "trial_count": 0
+    }
+  },
+  "version": 1
+}

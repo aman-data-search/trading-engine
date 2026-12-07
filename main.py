@@ -23,7 +23,6 @@ from dotenv import load_dotenv
 # Import framework dependencies
 from core_interfaces import PortfolioStrategy, Strategy
 from data_handler import StatefulStreamResampler
-import data_split
 from execution_handler import CentralPortfolioBroker
 from trading_engine import CentralPortfolioEngine, VirtualStrategyLedger, _is_rebalance_boundary
 from labeled_trade_log import write_labeled_trade_log
@@ -43,8 +42,10 @@ else:
 if not os.path.exists(CONFIG_PATH):
     raise FileNotFoundError(f"[CRITICAL] Selected configuration profile '{CONFIG_PATH}' not located inside root directory.")
 
-# --- STAGE ARGUMENT: which date slice to run. Dates come only from
-# the split manifest (Phase 3 Step 3); the config carries no dates.
+# --- STAGE ARGUMENT: which date slice to run. Dates come from the
+# config (backtest_dates), not from the split manifest, so main.py
+# runs standalone with no run state. Keep the config dates in sync
+# with the split manifest after a workflow run.
 #   python main.py <config> <stage>
 # stage is sandbox, validation, or full (the whole history). Default:
 # full, which preserves the old behaviour (no stage = whole history).
@@ -474,13 +475,14 @@ STAGES = ("sandbox", "validation", "full")
 
 
 def resolve_stage_bounds(stage):
-    """(start, end) for a stage word, from the split manifest only.
+    """(start, end) for a stage word, from the config (backtest_dates).
 
     start is "YYYY-MM-DD 00:00:00", end is "YYYY-MM-DD 23:59:00" so the
-    end day is fully included (the old config bounds used the same
-    format). "full" is the manifest history (sandbox start to holdout
-    end). "holdout" is refused: main.py cannot enforce the holdout
+    end day is fully included. "full" is the whole history in the
+    config. "holdout" is refused: main.py cannot enforce the holdout
     lock, so the holdout runs only through holdout.py (Stage 7).
+    Keep the config dates in sync with the split manifest after a
+    workflow run, or a main.py stage will not match the workflow stage.
     """
     if stage == "holdout":
         raise ValueError(
@@ -490,17 +492,13 @@ def resolve_stage_bounds(stage):
     if stage not in STAGES:
         raise ValueError(
             "unknown stage %r; use one of %s" % (stage, ", ".join(STAGES)))
-    manifest = data_split.read_manifest()
-    parts = manifest.get("parts") or {}
-    if stage == "full":
-        history = manifest.get("history") or {}
-        start, end = history.get("start"), history.get("end")
-    else:
-        part = parts.get(stage) or {}
-        start, end = part.get("start"), part.get("end")
+    dates = CONFIG.get("backtest_dates") or {}
+    part = dates.get(stage) or {}
+    start, end = part.get("start"), part.get("end")
     if not start or not end:
         raise ValueError(
-            "split manifest has no dates for stage %r" % stage)
+            "config has no backtest_dates for stage %r; add it to %s"
+            % (stage, CONFIG_PATH))
     return start + " 00:00:00", end + " 23:59:00"
 
 
@@ -519,7 +517,7 @@ def execute_standard_backtest_pass():
     
     start_date, end_date = resolve_stage_bounds(STAGE)
     print(f"[STAGE] Running stage '{STAGE}': {start_date} to {end_date} "
-          f"(dates from split_manifest.json)")
+          f"(dates from config)")
 
     # Dynamic Warmup Configuration Resolution
     warmup_cfg = CONFIG.get("warmup_settings", {})

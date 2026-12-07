@@ -95,6 +95,9 @@ def load_ledger(path=None):
 def save_ledger(ledger, path=None):
     """Write the ledger atomically (temp file + replace), so a crash cannot corrupt it."""
     path = path or default_ledger_path()
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     tmp_path = path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(ledger, f, indent=2, sort_keys=True)
