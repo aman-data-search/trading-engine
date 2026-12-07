@@ -115,14 +115,22 @@ without look-ahead, stop and send the spec back to Stage 1.
 2. Read the exploration report: entry isolation at fixed horizons,
    MFE / MAE, recall (with its independently defined opportunity set),
    the strategy's exploratory distributions, and gross versus net.
-3. Write down 3–5 variations in `variations.py`, each with a reason tied
+3. Entry search: run the baseline entry on the spec instrument, then on
+   the other instruments in its class (momentum: US100, BTCUSD, XAUUSD,
+   USOIL; mean-reverting: EURUSD, USDJPY), and carry forward ONE
+   instrument (best edge; if no edge anywhere, the instrument where it
+   performed best, spec instrument as tiebreak). If the baseline entry
+   has an edge on the chosen instrument, proceed to step 4. If not,
+   Iteration 1 (3–5 new entries, from the paper's observations and
+   domain knowledge of the instrument, on that instrument only), then
+   Iteration 2 (3–5 new entries) if needed. If more than one entry in
+   an iteration shows an edge, select the best. If no entry shows an
+   edge after Iteration 2, kill the idea, record it in the ledger, stop.
+4. Write down 3–5 variations in `variations.py`, each with a reason tied
    to a diagnostic. Variations are only: parameter value change, filter
-   added to an entry, or entry change / tweak. Max 3–5 per mechanism.
-4. Aman reviews the report and approves the frozen variations list.
+   added to an entry. Max 3–5 per mechanism. Only after an entry passes.
+5. Aman reviews the report and approves the frozen variations list.
    No validation test starts until he does.
-
-**If the entry has no edge:** Do not go back to Stage 1. Tweak the entry
-within the 3–5 variations. One mechanism gets 3–5 trials only.
 
 ## 5. Validate — Stage 5
 
@@ -135,8 +143,8 @@ within the 3–5 variations. One mechanism gets 3–5 trials only.
    ```bash
    python validation.py
    ```
-3. It runs the baseline first, as a single backtest, count 0, then each
-   variation once, in order, as a single backtest.
+3. It runs the passing entry (the baseline) first, as a single backtest,
+   count 0, then each variation once, in order, as a single backtest.
 4. Gate per variation: positive expectancy **and** profit factor > 1.0,
    net of costs, without a sharp drop in recall.
 5. If a variation passes, it goes to Stage 6. If it fails, record it and

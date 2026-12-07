@@ -1,20 +1,23 @@
 """variations.py — Stage 4 (Step 11): the frozen variation list.
 
-Purpose (master plan, Section 4 Stage 4 and Section 3.3): once diagnosis
-is done, write down 3-5 variations, based on what the diagnostics showed,
-with a reason for each one — which diagnostic it answers, and what it is
-expected to change — and freeze the list *before* any validation test.
-No variation is added after seeing validation results.
+Purpose (master plan, Section 4 Stage 4 and Section 3.3): once an entry
+shows an edge on the exploration set, write down 3-5 variations, based on
+what the diagnostics showed, with a reason for each one — which diagnostic
+it answers, and what it is expected to change — and freeze the list *before*
+any validation test. No variation is added after seeing validation results.
 
-A variation is ONLY one of three things (Section 3.3):
+A variation is ONLY one of two things (Section 3.3, revised 2026-12-07):
 1. Parameter value change — tweaking one parameter or all parameters
    counts the same: it is one variation.
 2. Filter added to an entry.
-3. Changing / tweaking the entry itself.
 
-Each variation is a SINGLE change from the baseline: one parameter, one
-filter, or one entry tweak. A variation that changes two things at once
-is not a variation — it is two variations, and it is refused here.
+Changing / tweaking the entry itself is NOT a variation — it is an entry
+iteration in Stage 4 (plan Section 3.18). Entry iterations are tried on
+the exploration set and do not consume a trial.
+
+Each variation is a SINGLE change from the baseline: one parameter or one
+filter. A variation that changes two things at once is not a variation —
+it is two variations, and it is refused here.
 
 Limits enforced here (not just intended):
 - 3-5 variations per mechanism, not more. A 6th variation is refused.
@@ -23,7 +26,7 @@ Limits enforced here (not just intended):
   of trials already tried plus variations frozen can never exceed 5 —
   one mechanism gets 3-5 trials only.
 - Every variation carries a reason. A variation with no reason is refused.
-- A variation that is none of the three types is refused.
+- A variation that is neither of the two types is refused.
 
 Recording the frozen list is NOT a trial. Trials are counted when a
 variation is actually tried, in Stage 5 (validation.py calls
@@ -39,7 +42,7 @@ from datetime import date
 
 import trial_ledger
 
-VARIATION_KINDS = ("parameter", "filter", "entry")
+VARIATION_KINDS = ("parameter", "filter")
 MIN_VARIATIONS = 3
 MAX_VARIATIONS = 5
 
@@ -55,8 +58,6 @@ def _validate_change(kind, change):
       — exactly these keys, and "from" must differ from "to". Tweaking one
       parameter or all parameters counts the same: one variation.
     - "filter": {"filter": <the single added condition, as text>}
-      — exactly this key.
-    - "entry": {"entry": <the single entry tweak, as text>}
       — exactly this key.
     Anything else is refused: a change that is not a dict, a dict with
     the wrong keys, or a parameter change with from == to.
@@ -97,17 +98,6 @@ def _validate_change(kind, change):
             raise VariationError(
                 "a filter change needs a non-empty condition, got %r"
                 % (change["filter"],)
-            )
-    else:  # kind == "entry"
-        if sorted(change.keys()) != ["entry"]:
-            raise VariationError(
-                "an entry change must be exactly {\"entry\": <the single "
-                "entry tweak>}, got %r" % (change,)
-            )
-        if not isinstance(change["entry"], str) or not change["entry"].strip():
-            raise VariationError(
-                "an entry change needs a non-empty tweak, got %r"
-                % (change["entry"],)
             )
     return copy.deepcopy(change)
 
@@ -232,7 +222,7 @@ def generate_variations(baseline_spec, findings, mechanism,
     ``baseline_spec`` is the frozen baseline spec (dict or spec text; it
     is recorded on the list for traceability, not edited). ``findings``
     is a list of 3-5 diagnostic findings, each a dict with kind (one of
-    the three variation types), change (one single change), reason
+    the two variation types), change (one single change), reason
     (which diagnostic it answers and what it is expected to change),
     and optionally diagnostic (the exploration result it answers).
     Fewer than 3 or more than 5 findings is refused — the list is 3-5,

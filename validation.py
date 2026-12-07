@@ -55,10 +55,10 @@ Guards enforced here (not just intended):
   change (the variation's "from" value must match the baseline value,
   or the variation is refused); the backtest runner receives a copy and
   the copy is compared after the run — any change raises.
-- Filter / entry variations are never guessed. A filter or entry
-  variation needs a caller-supplied variant_fn that maps
-  (strategy, params, variation) to the variant to run; without one, the
-  variation is refused rather than approximated.
+- Filter variations are never guessed. A filter variation needs a
+  caller-supplied variant_fn that maps (strategy, params, variation)
+  to the variant to run; without one, the variation is refused rather
+  than approximated.
 - OHLC + timestamp only. Bars are accepted only with exactly the five
   columns timestamp, open, high, low, close, and the engine matrix built
   here carries only OHLC, ATR, and the liquid flag — no other market
@@ -458,7 +458,7 @@ def _check_strategy_class(strategy_cls):
 def _validate_variation_record(variation):
     """One variation record, in the frozen-list shape (Step 11).
 
-    Each record is a dict with kind (one of the three variation types),
+    Each record is a dict with kind (one of the two variation types),
     change (one single change, in the shape for its kind), and a
     non-empty reason. This mirrors variations.py; a record that fails
     here never reaches a backtest.
@@ -492,15 +492,6 @@ def _validate_variation_record(variation):
             raise ValidationError(
                 "a filter change needs a non-empty condition, got %r"
                 % (change["filter"],))
-    else:  # kind == "entry"
-        if sorted(change.keys()) != ["entry"]:
-            raise ValidationError(
-                "an entry change must be exactly {\"entry\": <the single "
-                "entry tweak>}, got %r" % (change,))
-        if not isinstance(change["entry"], str) or not change["entry"].strip():
-            raise ValidationError(
-                "an entry change needs a non-empty tweak, got %r"
-                % (change["entry"],))
     if not isinstance(variation.get("reason"), str) or not variation["reason"].strip():
         raise ValidationError(
             "a variation needs a non-empty reason (which diagnostic it "
@@ -548,7 +539,7 @@ def _apply_variation(strategy, params, variation, variant_fn=None):
     """(strategy, params) for one variation, from the baseline.
 
     - "parameter": the one parameter change, applied here.
-    - "filter" / "entry": the change is a condition or a tweak in words,
+    - "filter": the change is a condition in words,
       not something this module can express for an arbitrary strategy
       class — the caller supplies variant_fn(strategy, params, variation)
       returning (strategy, params) for the variant. Without one, the
@@ -560,7 +551,7 @@ def _apply_variation(strategy, params, variation, variant_fn=None):
         return strategy, _apply_parameter_variation(params, variation)
     if variant_fn is None:
         raise ValidationError(
-            "a %r variation (%r) needs a variant_fn; a filter / entry "
+            "a %r variation (%r) needs a variant_fn; a filter "
             "change cannot be applied generically, so it is refused "
             "rather than guessed" % (kind, variation["change"]))
     result = variant_fn(strategy, copy.deepcopy(params), copy.deepcopy(variation))
