@@ -229,7 +229,7 @@ class MonteCarloDiagnosticEngine:
         
         sim_settings = self.config.get("simulation_settings", {})
         self.starting_balance = float(sim_settings.get("starting_balance", 100000.0))
-        self.friction_bps = int(sim_settings.get("friction_per_trade_percentage", 0.05) * 100)
+        self.friction_bps = float(sim_settings.get("friction_per_trade_percentage", 0.005) * 100)
         self.friction_rate = float(self.friction_bps) / 10000.0
         self.leverage = float(sim_settings.get("leverage", 1.0))
 

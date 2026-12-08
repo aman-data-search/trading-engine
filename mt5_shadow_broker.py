@@ -24,7 +24,7 @@ class MT5ShadowBroker(BaseBroker):
     audits offline closures for long and short deals, and logs divergence to PostgreSQL.
     """
     def __init__(self, db_params: Dict[str, Any], terminal_path: str, strategy_name: str = "UnknownStrategy", 
-                 magic_number: int = 1001, initial_capital: float = 100000.0, friction_bps: int = 2, leverage: float = 1.0):
+                 magic_number: int = 1001, initial_capital: float = 100000.0, friction_bps: float = 0.5, leverage: float = 1.0):
         super().__init__(initial_capital, friction_bps, leverage)
         self.verbose = False
         

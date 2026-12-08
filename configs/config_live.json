@@ -90,7 +90,8 @@
     },
 
     "simulation_settings": {
-        "friction_per_trade_percentage": 0.10,
+        "friction_per_trade_percentage": 0.005,
+        "_comment_friction_per_trade_percentage": "0.5 bps per side = 1 bp round trip, per Aman 2026-12-08 (aligned with backtest; was 10 bps/side).",
         "starting_balance_cfd": 100000.0,
         "leverage": 1,
         "_comment_leverage": "1:N margin ratio, must match your actual MT5/FTMO account leverage.",

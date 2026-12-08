@@ -1124,7 +1124,7 @@ class VirtualStrategyLedger:
     unitized time-weighted NAV, and close-to-close daily return series.
     """
     def __init__(self, strategy_id: str, allocation_pct: float, initial_capital: float,
-                 leverage: float = 1.0, friction_rate: float = 0.0005):
+                 leverage: float = 1.0, friction_rate: float = 0.00005):
         self.strategy_id = str(strategy_id)
         self.allocation_pct = float(allocation_pct)
         self.initial_capital = float(initial_capital)
@@ -1438,7 +1438,7 @@ class CentralPortfolioEngine:
         self.active_strategy_budgets: Dict[str, float] = {}
 
         initial_broker_capital = float(self.broker.capital) if self.broker else 100000.0
-        broker_friction = getattr(self.broker, 'friction_rate', 0.0005)
+        broker_friction = getattr(self.broker, 'friction_rate', 0.00005)
         broker_leverage = getattr(self.broker, 'leverage', 1.0)
 
         for s_cfg in self.strategy_roster:

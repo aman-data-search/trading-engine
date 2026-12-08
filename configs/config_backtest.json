@@ -122,12 +122,12 @@
     },
     "simulation_settings": {
         "starting_balance": 100000.0,
-        "friction_per_trade_percentage": 0.05,
+        "friction_per_trade_percentage": 0.005,
         "leverage": 10,
         "_comment_leverage": "1:N margin ratio. 10x so the ORB-30 1%-risk sizing is taken in full (median OR width implies ~2.5x notional). Confirm this matches your broker margin terms.",
         "equity_circuit_breaker_usd": 0.0,
         "_comment_equity_circuit_breaker_usd": "Emergency macro capital protection floor. Set to 0.0 to completely deactivate the firewall.",
-        "_comment_friction_per_trade_percentage": "5 bps per side = 10 bps round trip, per Aman 2026-12-04 (was 10 bps/side, 20 bps round trip)."
+        "_comment_friction_per_trade_percentage": "0.5 bps per side = 1 bp round trip, per Aman 2026-12-08 (was 5 bps/side, 10 bps round trip; Stage 4 was 20 bps round trip)."
     },
     "backtest_dates": {
         "sandbox": {

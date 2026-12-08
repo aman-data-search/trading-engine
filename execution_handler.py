@@ -328,7 +328,7 @@ class BaseBroker(ExecutionHandler):
     Manages exact M2M Equity calculations, signed-unit inventory, portfolio margin capacity,
     and side-aware realized/unrealized accounting for Long, Short, and Flat states.
     """
-    def __init__(self, initial_capital: float = 100000.0, dynamic_friction_bps: int = 10, leverage: float = 1.0):
+    def __init__(self, initial_capital: float = 100000.0, dynamic_friction_bps: float = 0.5, leverage: float = 1.0):
         self.capital = float(initial_capital)
         self.cash = float(initial_capital)
         self.leverage = max(1.0, float(leverage))
@@ -565,7 +565,7 @@ class CentralPortfolioBroker(BaseBroker):
     """
     Production Backtest Broker. Inherits mathematical truth and adds reporting telemetry.
     """
-    def __init__(self, initial_capital: float = 100000.0, dynamic_friction_bps: int = 10, leverage: float = 1.0):
+    def __init__(self, initial_capital: float = 100000.0, dynamic_friction_bps: float = 0.5, leverage: float = 1.0):
         super().__init__(initial_capital, dynamic_friction_bps, leverage)
         print(f"[BROKER] Central Portfolio Vault Online | Balance: ${self.capital:,.2f} | Friction: {dynamic_friction_bps} BPS | Leverage: 1:{int(self.leverage)}")
 

@@ -546,7 +546,7 @@ def execute_standard_backtest_pass():
         
     sim_settings = CONFIG.get("simulation_settings", {})
     start_bal = float(sim_settings.get("starting_balance", 100000.0))
-    friction_bps = int(sim_settings.get("friction_per_trade_percentage", 0.05) * 100)
+    friction_bps = float(sim_settings.get("friction_per_trade_percentage", 0.005) * 100)
     leverage = float(sim_settings.get("leverage", 1.0))
 
     alloc_cfg = CONFIG.get("portfolio_allocation", {})
@@ -745,7 +745,7 @@ def execute_live_forward_tracking():
     sim_settings = live_cfg.get("simulation_settings", {})
     init_cap = float(sim_settings.get("starting_balance_cfd", 100000.0))
     leverage = float(sim_settings.get("leverage", 1.0))
-    friction_bps = int(sim_settings.get("friction_per_trade_percentage", 0.10) * 100)
+    friction_bps = float(sim_settings.get("friction_per_trade_percentage", 0.005) * 100)
     circuit_breaker_usd = float(sim_settings.get("equity_circuit_breaker_usd", 0.0))
     flatten_on_breach = bool(sim_settings.get("circuit_breaker_flatten_positions", True))
     

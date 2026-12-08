@@ -237,7 +237,7 @@ def run_sensitivity_pipeline(manifest_path=None):
         
     sim_settings = config.get("simulation_settings", {})
     starting_balance = float(sim_settings.get("starting_balance", 100000.0))
-    friction_bps = int(sim_settings.get("friction_per_trade_percentage", 0.05) * 100)
+    friction_bps = float(sim_settings.get("friction_per_trade_percentage", 0.005) * 100)
     leverage = float(sim_settings.get("leverage", 1.0))
 
     alloc_cfg = config.get("portfolio_allocation", {})

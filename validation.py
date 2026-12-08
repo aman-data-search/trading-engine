@@ -103,7 +103,7 @@ DEFAULT_RECALL_DROP_LIMIT = 0.20
 ATR_PERIOD = 14
 DEFAULT_TIMEFRAME = "30m"
 DEFAULT_STARTING_BALANCE = 100000.0
-DEFAULT_FRICTION_BPS = 10
+DEFAULT_FRICTION_BPS = 0.5
 DEFAULT_LEVERAGE = 1
 
 
@@ -629,7 +629,7 @@ def run_engine_backtest(strategy_cls, params, symbol, bars_df,
         "%s_Is_Liquid" % symbol: [1.0] * len(bars),
     }, index=index)
     broker = BaseBroker(initial_capital=float(starting_balance),
-                        dynamic_friction_bps=int(friction_bps),
+                        dynamic_friction_bps=float(friction_bps),
                         leverage=float(leverage))
     engine = te.CentralPortfolioEngine(
         matrix_df=matrix,
