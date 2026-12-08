@@ -1,6 +1,54 @@
 {
   "created": "2026-12-08",
   "families": {
+    "intraday-trend-continuation-after-price-exits-a-9b0c1fe9": {
+      "completed": "2026-12-09",
+      "died_at_stage": null,
+      "family_id": "intraday-trend-continuation-after-price-exits-a-9b0c1fe9",
+      "holdout_used": true,
+      "instruments": [
+        "BTCUSD",
+        "EURUSD",
+        "US100.cash",
+        "USDJPY",
+        "USOIL.cash",
+        "XAUUSD"
+      ],
+      "mechanism": "intraday trend continuation after price exits a time-varying noise area. a move larger than the typical move for that time of day is not noise but evidence of a sticky demand/supply imbalance, and it persists. under-reaction to news (disposition effect, limited attention, slow-moving capital) means information is incorporated gradually through the session, so an early abnormal move continues rather than reversing. the threshold for abnormal must grow through the day (typical move-from-open widens with elapsed time), so a fixed breakout band over-trades early and under-trades late; a time-of-day-dependent band is the correct filter. momentum / slow information diffusion and sticky intraday imbalance. paper's own numbers: spy, 1-min data, may 2007-apr 2024. base model (opposite-band stop, 100% equity): total return 178%, annual 6.2%, sharpe 0.61, hit ratio 54%, worst daily return -10.33%. tightening the trailing stop to the current band: sharpe 1.24 (annual 9.7%, vol 7.7%). adding volatility-targeted sizing (2% daily vol target, leverage capped at 4x): total return 1,985%, annual 19.6%, sharpe 1.33, max drawdown 25%, hit ratio about 43%, best trade +9.1%, worst -2.9%. vulnerable to sudden late reversals (20 jan 2022 rallied 4 hours then dropped about 2% late, costing -2.19% under the base model). performance varies by volatility regime and day-of-week; dealer gamma imbalance predicts changes in profitability. source instrument vs target instrument: source spy, target us100.cash (qqq proxy). why it should transfer: same us cash session, same 09:30 open / 16:00 close, same institutional intraday flow; an independent qqq adaptation using the paper's parameters made money in every year 2021-2025, and ripbacktest found the rule passed all gates on nq futures in the ny session. what differs: us100 is more volatile than spy, so the noise-area envelope is wider and breakouts rarer/larger; qqq/nq spreads and slippage differ, and the rule makes about 220 round trips/year, so costs decide it; us100 has no overnight hold, same as spy, but the session definition must exclude half-days. this is not an opening-range mechanism: the band is the typical move-from-open at that time of day, entries can occur at any 30-minute decision point in the day, and it does not use the first-n-minutes high/low.",
+      "spec_file": "ledger/specs/intraday-noise-band-trend-momentum_baseline.md",
+      "stages": {
+        "1": {
+          "note": "Registered as baseline version; trial count 0.",
+          "outcome": "registered"
+        },
+        "4": {
+          "note": "Stage 4: froze 3 variations for intraday-noise-band-trend-momentum (all parameter kind): V1 sl_mult 2.0->3.0 (MAE 1.065R above the 1R stop, 55% SL rate); V2 er_threshold 0.4->0.3 (recall 0.077, entry too selective); V3 entry_end_et 900->780 (edge at 20 bars, late entries cannot hold the window). Created from Stage 4 diagnostics only, before any validation run; trial count unchanged.",
+          "outcome": "passed"
+        },
+        "5": {
+          "expectancy": 860.7056095356328,
+          "n_trades": 507,
+          "note": "Stage 5: baseline PASSED the gate on US100.cash validation (count 0, no variation tested): n=507, expectancy 860.71 (0.349 R), profit factor 1.3822711567148018, total PnL 436377.74, recall 0.07760751359367277. Trial count 0 -> 0. Holdout still locked; Stage 6 is joint with Aman.",
+          "outcome": "passed",
+          "profit_factor": 1.3822711567148018,
+          "recall": 0.07760751359367277,
+          "total_pnl": 436377.7440345658
+        },
+        "6": {
+          "comparison": "holdout held up against validation",
+          "expectancy": 332.85447394136725,
+          "n_trades": 330,
+          "note": "Stage 6: holdout run once on US100.cash (868838 bars, 330 closed trades, expectancy 332.854, profit factor 1.316); holdout marked used.",
+          "outcome": "held_up",
+          "profit_factor": 1.3164951163999998,
+          "recall": 0.058953574060427415,
+          "total_pnl": 109841.9764006512
+        }
+      },
+      "status": "passed",
+      "strategy_id": "intraday-noise-band-trend-momentum",
+      "trial_count": 0
+    },
     "large-overnight-order-backlogs-restricted-to-tra-d30a358e": {
       "completed": "2026-12-08",
       "died_at_stage": null,

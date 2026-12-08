@@ -53,10 +53,10 @@ import master_ledger
 # --------------------------------------------------------------------------
 # EDIT FOR YOUR STRATEGY (see the instructions in the docstring above)
 # --------------------------------------------------------------------------
-STRATEGY_ID = "intraday-same-slot-periodicity-momentum"
-RUN_DIR = "runs/intraday-same-slot-periodicity-momentum"
-SPEC_SRC = "runs/intraday-same-slot-periodicity-momentum/specs/intraday-same-slot-periodicity-momentum_baseline.md"
-COMPLETED_DATE = "2026-12-08"
+STRATEGY_ID = "intraday-noise-band-trend-momentum"
+RUN_DIR = "runs/intraday-noise-band-trend-momentum"
+SPEC_SRC = "runs/intraday-noise-band-trend-momentum/specs/intraday-noise-band-trend-momentum_baseline.md"
+COMPLETED_DATE = "2026-12-09"
 # --------------------------------------------------------------------------
 
 
