@@ -13,8 +13,7 @@ exploration_report_*.json
 exploration_report_*.txt
 single_run_*.csv
 
-# --- Drivers and verification scripts (kept locally, not part of the engine) ---
-/scripts/
+# --- Drivers (scripts/) are tracked in the repo since 2026-12-08; do not re-ignore them. ---
 
 # --- State: split manifest, trial ledger, frozen variations ---
 split_manifest.json
