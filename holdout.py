@@ -1,6 +1,6 @@
-"""holdout.py — Stage 7 (Step 16): Holdout, the one final exam.
+"""holdout.py — Stage 6 (Step 16): Holdout, the one final exam.
 
-Purpose (master plan, Section 4 Stage 7): run the frozen strategy
+Purpose (master plan, Section 4 Stage 6): run the frozen strategy
 exactly once on the locked holdout data (latest 30%), and report the
 result side by side with validation. That is the whole stage. Everything
 is frozen before this stage starts: no more fixes, no more tuning, no
@@ -22,14 +22,14 @@ How a holdout run works:
   part, and load_bars refuses any part other than holdout before the
   loader is even called.
 - On a completed run, the holdout is marked used in the ledger
-  (trial_ledger.mark_holdout_used) and a Stage 7 stage entry is written.
+  (trial_ledger.mark_holdout_used) and a Stage 6 stage entry is written.
   The ledger is the audit record; the manifest is the lock. They are
   marked at different moments by design: the manifest is spent by the
   data read, the ledger only by a completed run. A run that crashes
   after the read still spent its one read — unlock refuses afterwards —
   so there is no retry that peeks twice.
 
-What the holdout reports (plan, Stage 7): the holdout result side by
+What the holdout reports (plan, Stage 6): the holdout result side by
 side with the validation result — expectancy, profit factor, win rate,
 and number of trades, net of costs; recall, on the same independently
 defined opportunity set as in exploration; drawdown and the largest
@@ -311,7 +311,7 @@ def _check_strategy_class(strategy_cls):
 # ---------------------------------------------------------------------------
 
 def largest_losing_run(labelled_trades):
-    """The largest run of consecutive losing trades (plan, Stage 7).
+    """The largest run of consecutive losing trades (plan, Stage 6).
 
     ``labelled_trades`` is a list of Step 8 records (normalized here).
     Trades are taken in exit order. Returns {"count": n, "total_pnl": x}:
@@ -534,11 +534,11 @@ def run_holdout(loader, symbol, strategy, params, validation_report=None,
                 friction_bps=DEFAULT_FRICTION_BPS, leverage=DEFAULT_LEVERAGE,
                 recall_drop_limit=DEFAULT_RECALL_DROP_LIMIT,
                 logs_dir=None, file_prefix=None):
-    """Run Stage 7 holdout for one frozen strategy.
+    """Run Stage 6 holdout for one frozen strategy.
 
     ``loader`` is a split-aware loader; only its holdout part is ever
     read. ``strategy`` is the frozen baseline / variation class that
-    passed Stages 5 and 6; ``params`` are its frozen parameter values,
+    passed Stage 5; ``params`` are its frozen parameter values,
     used as specified and never changed. ``validation_report`` is the
     Stage 5 report for the side-by-side comparison (optional, but the
     comparison is empty without it). ``backtest_fn`` is the single
@@ -551,7 +551,7 @@ def run_holdout(loader, symbol, strategy, params, validation_report=None,
     dict (see trial_ledger); when given, the strategy must already be
     registered in it, a family whose holdout is already used is refused
     before anything is unlocked, and a completed run marks the holdout
-    used and writes a Stage 7 stage entry. ``config_path`` optionally
+    used and writes a Stage 6 stage entry. ``config_path`` optionally
     checks the symbol is in the config target_assets list;
     ``manifest_path`` is the manifest for the holdout state machine
     (unlock once, read once). Dates come only from the manifest.
@@ -573,7 +573,7 @@ def run_holdout(loader, symbol, strategy, params, validation_report=None,
        report is built. The runner gets a copy of the params, checked
        after the run — any change raises.
     6. Only on a completed run: the holdout is marked used in the
-       ledger and the Stage 7 stage entry is written. The manifest was
+       ledger and the Stage 6 stage entry is written. The manifest was
        already spent by the read in step 5, so a run that crashes
        there cannot be retried either — unlock refuses afterwards.
        That is the intended strictness: the holdout is touched once.
@@ -686,8 +686,8 @@ def run_holdout(loader, symbol, strategy, params, validation_report=None,
     if ledger is not None:
         trial_ledger.mark_holdout_used(ledger, strategy_id)
         trial_ledger.add_stage_entry(
-            ledger, strategy_id, 7,
-            "Stage 7: holdout run once on %s (%d bars, %d closed trades, "
+            ledger, strategy_id, 6,
+            "Stage 6: holdout run once on %s (%d bars, %d closed trades, "
             "expectancy %s, profit factor %s); holdout marked used."
             % (symbol, len(bars), metrics["n_trades"],
                _fmt(metrics["expectancy"]), _fmt(metrics["profit_factor"])))

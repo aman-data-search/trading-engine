@@ -51,7 +51,7 @@ if not os.path.exists(CONFIG_PATH):
 # full, which preserves the old behaviour (no stage = whole history).
 # "holdout" is refused here on purpose: main.py reads DuckDB directly
 # and does not go through the split-aware loader, so it cannot enforce
-# the holdout lock — the holdout runs only through holdout.py (Stage 7).
+# the holdout lock — the holdout runs only through holdout.py (Stage 6).
 if len(sys.argv) > 2:
     STAGE = sys.argv[2].strip().lower()
 else:
@@ -480,7 +480,7 @@ def resolve_stage_bounds(stage):
     start is "YYYY-MM-DD 00:00:00", end is "YYYY-MM-DD 23:59:00" so the
     end day is fully included. "full" is the whole history in the
     config. "holdout" is refused: main.py cannot enforce the holdout
-    lock, so the holdout runs only through holdout.py (Stage 7).
+    lock, so the holdout runs only through holdout.py (Stage 6).
     Keep the config dates in sync with the split manifest after a
     workflow run, or a main.py stage will not match the workflow stage.
     """
@@ -488,7 +488,7 @@ def resolve_stage_bounds(stage):
         raise ValueError(
             "stage 'holdout' is refused in main.py: main.py reads "
             "DuckDB directly and cannot enforce the holdout lock. "
-            "Run the holdout only through holdout.py (Stage 7).")
+            "Run the holdout only through holdout.py (Stage 6).")
     if stage not in STAGES:
         raise ValueError(
             "unknown stage %r; use one of %s" % (stage, ", ".join(STAGES)))

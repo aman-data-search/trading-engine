@@ -5,7 +5,7 @@
 A Python backtesting engine (V3.9) for developing systematic trading strategies
 without overfitting them. It backtests strategies on historical M1 CFD data,
 records true trade labels for a Supervised Classifier to use later, and tests
-each strategy through a disciplined 7-stage workflow before it is ever trusted.
+each strategy through a disciplined 6-stage workflow before it is ever trusted.
 
 It does **not** train the classifier, run incubation, or trade live. Those are
 separate work, out of scope for this project.
@@ -18,11 +18,10 @@ separate work, out of scope for this project.
    now records the actual stop / take-profit levels at entry, and constructs the
    label after the trade closes, from whichever exit hit first.
 2. **No disciplined optimisation.** The engine now has entry-isolation diagnosis,
-   pre-registered variations, trial counting, sensitivity and Monte Carlo gates,
-   and a locked holdout — so a strategy cannot be tuned until its backtest
+   pre-registered variations, trial counting, and a locked holdout — so a strategy cannot be tuned until its backtest
    looks good.
 
-## The 7-stage workflow
+## The 6-stage workflow
 
 1. **Intake and Registration** — write the spec, register it by mechanism,
    freeze it as the baseline version. Trial count: 0.
@@ -37,10 +36,7 @@ separate work, out of scope for this project.
 5. **Validation** — baseline first (count 0), then each variation once, in
    order. Gate: positive expectancy and profit factor > 1.0, net of costs,
    without a sharp drop in recall.
-6. **Stress Tests** — `sensitivity.py` (is it a plateau or a single peak?)
-   and `monte_carlo.py` (is it skill or luck?). A failure sends you back to
-   the remaining variations, with the trial count unchanged.
-7. **Holdout** — the frozen strategy is run exactly once on locked data.
+6. **Holdout** — the frozen strategy is run exactly once on locked data.
    You decide manually whether it held up. No re-run.
 
 Full detail, standing rules, and the step-by-step development plan are in
@@ -52,8 +48,7 @@ source of truth. This README is a summary, not a replacement for it.
 - A family is the same underlying **mechanism only**. Same market or same
   data does not make a family; a different market does not make a new one.
 - Only trying a variation counts as a trial. A run is not a trial.
-  Baseline validation run: count 0. A variation failing a stress test:
-  count unchanged.
+  Baseline validation run: count 0.
 - Variations are only three things: parameter value change, filter added
   to an entry, or entry change / tweak. Max 3–5 per mechanism.
 - No parameter tuning on validation. No walk-forward testing.
@@ -96,18 +91,18 @@ source of truth. This README is a summary, not a replacement for it.
 | `exploration.py` | Sandbox diagnostics: entry isolation, MFE / MAE, recall. |
 | `variations.py` | Frozen list of 3–5 variations, each with a reason. |
 | `validation.py` | Baseline first, then variations once each, gate check. |
-| `sensitivity.py` | Parameter stability around the selected values. |
-| `monte_carlo.py` | Trade reshuffling, 500 simulations. |
+| `sensitivity.py` | Parameter stability around the selected values. Retained at root for future use; outside the 6-stage workflow. |
+| `monte_carlo.py` | Trade reshuffling, 500 simulations. Retained at root for future use; outside the 6-stage workflow. |
 | `holdout.py` | Unlocks holdout once, runs the frozen strategy once. |
 | `labeled_trade_log.py` | Writes the separate labelled trade log. |
 | `run_analysis.py` | Analysis entry point. **Do not modify.** |
 | `tearsheet.py` | Tearsheet. **Do not modify.** |
 | `m2m_generator.py` | M2M equity reconstruction. **Do not delete.** |
 | `configs/config_backtest.json` | Backtest config, `target_assets`. Dates come from the split manifest, not the config. |
-| `configs/config_live.json` | Live config. No change needed for the 7 stages. |
+| `configs/config_live.json` | Live config. No change needed for the 6 stages. |
 | `configs/instruments.json` | Instrument registry. The only source of truth for instruments. |
 | `core_interfaces.py` | Shared interfaces / base classes for the engine. |
-| `regime.py` | Regime clustering support for later classifier work; not used by the 7 stages. |
+| `regime.py` | Regime clustering support for later classifier work; not used by the 6 stages. |
 | `execution_handler.py` | Execution handling for forward / live runs. |
 | `mt5_shadow_broker.py` | MT5 broker interface (shadow / paper). |
 | `portfolio_allocator.py` | Portfolio allocation across strategies. |

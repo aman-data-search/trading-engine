@@ -151,30 +151,9 @@ without look-ahead, stop and send the spec back to Stage 1.
    move to the next variation. Do not invent a new variation.
 6. If all variations fail, the strategy is done for this round. Stop.
 
-## 6. Stress test — Stage 6
+## 6. Holdout — Stage 6
 
-**When:** Only after a variation passes Stage 5.
-
-**Steps:**
-1. Run:
-   ```bash
-   python sensitivity.py
-   python monte_carlo.py
-   ```
-   Or the combined stress-test entry point, if one is added in development.
-2. Sensitivity: vary each parameter a small amount around the selected
-   value. Pass = a plateau, not a single peak. Do not pick a new value
-   from the sensitivity results — that would be tuning.
-3. Monte Carlo: reshuffle the variation's validation trades (500 sims).
-   Pass = the result survives reshuffling and is not carried by a handful
-   of trades.
-4. If either test fails, go back to Stage 5 and test the next variation.
-   Trial count does **not** increase. If all remaining variations fail,
-   the strategy is done for this round.
-
-## 7. Holdout — Stage 7
-
-**When:** Only after a variation passes Stage 6. Everything frozen.
+**When:** Only after a variation passes Stage 5. Everything frozen.
 
 **Steps:**
 1. Confirm the strategy is frozen. No last-minute change.

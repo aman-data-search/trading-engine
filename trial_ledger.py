@@ -1,4 +1,4 @@
-"""Trial Ledger — engine-side ledger for the 7-stage workflow.
+"""Trial Ledger — engine-side ledger for the 6-stage workflow.
 
 Single source of truth for trial counting. The ledger is a JSON file in the
 engine (default ``runs/orb30/state/trial_ledger.json``). There is no other
@@ -14,7 +14,7 @@ Rules enforced here (master plan, Section 3):
   stress test adds 0.
 - One mechanism gets 3-5 trials only, not more (Section 3.3). This module
   refuses a 6th trial for a family.
-- Holdout is used once per family, never again (Stage 7). This module
+- Holdout is used once per family, never again (Stage 6). This module
   refuses to mark a family holdout-used twice.
 - Market / data reuse is recorded separately as a dataset-usage count
   (Section 3.2), not as family membership.
