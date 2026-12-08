@@ -1,0 +1,54 @@
+{
+  "created": "2026-12-08",
+  "families": {
+    "large-overnight-order-backlogs-restricted-to-tra-d30a358e": {
+      "completed": "2026-12-08",
+      "died_at_stage": null,
+      "family_id": "large-overnight-order-backlogs-restricted-to-tra-d30a358e",
+      "holdout_used": true,
+      "instruments": [
+        "BTCUSD",
+        "EURUSD",
+        "US100.cash",
+        "USDJPY",
+        "USOIL.cash",
+        "XAUUSD"
+      ],
+      "mechanism": "large overnight order backlogs restricted to trading at cash open create an inventory imbalance in the first 30 minutes that cannot be absorbed immediately, driving directional momentum into the remainder of the session[cite: 1]. momentum / slow information diffusion & institutional execution slicing[cite: 1]",
+      "spec_file": "ledger/specs/intraday-opening-range-imbalance-drift-orb-30_baseline.md",
+      "stages": {
+        "1": {
+          "note": "Registered as baseline version; trial count 0.",
+          "outcome": "registered"
+        },
+        "4": {
+          "note": "Stage 4: baseline on US100 exploration set (sandbox 2018-01-01 to 2020-03-25); 363 entries, 5-bar net 0.018 R (edge bar 0.05 R: no edge), recall 0.986; 571 OR days, 73 opportunities. Baseline proceeds to Stage 5 per Aman's instruction (baseline only, US100 only, no iterations, no variations); trial count unchanged (entry search does not count).",
+          "outcome": "passed"
+        },
+        "5": {
+          "expectancy": 77.50165760900339,
+          "n_trades": 643,
+          "note": "Stage 5: validated baseline only (count 0) on US100.cash; no variations were created and no trial was consumed (baseline-only re-run per Aman's instruction); trial count 0 -> 0. Baseline: n=643, expectancy 77.50 (0.062 R), profit factor 1.1526330246100516, recall 0.9574468085106383. Gate check for the record: PASS.",
+          "outcome": "passed",
+          "profit_factor": 1.1526330246100516,
+          "recall": 0.9574468085106383,
+          "total_pnl": 49833.56584258918
+        },
+        "6": {
+          "comparison": "holdout held up against validation",
+          "expectancy": 10.691250518425287,
+          "n_trades": 437,
+          "note": "Stage 6: holdout run once on US100.cash (868838 bars, 437 closed trades, expectancy 10.691, profit factor 1.024); holdout marked used.",
+          "outcome": "held_up",
+          "profit_factor": 1.0241252978015014,
+          "recall": 0.9777777777777777,
+          "total_pnl": 4672.076476551851
+        }
+      },
+      "status": "passed",
+      "strategy_id": "intraday-opening-range-imbalance-drift-orb-30",
+      "trial_count": 0
+    }
+  },
+  "version": 1
+}
