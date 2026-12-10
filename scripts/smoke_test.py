@@ -57,14 +57,14 @@ from labeled_trade_log import write_labeled_trade_log
 # --------------------------------------------------------------------------
 # EDIT FOR YOUR STRATEGY (see the instructions in the docstring above)
 # --------------------------------------------------------------------------
-STRATEGY_CLASS_NAME = "Intraday_Same_Slot_Periodicity"   # class in strategy.py
-SYMBOL = "US100.cash"                         # instrument, as in instruments.json
-TABLE = "us100_cash_m1"                       # DuckDB table for SYMBOL
-START = "2018-01-02"                      # smoke window start (sandbox only)
-END = "2018-01-26"                        # smoke window end (sandbox only)
+STRATEGY_CLASS_NAME = "Intraday_First_Hour_Momentum_Continuation_Short"   # class in strategy.py
+SYMBOL = "US100.cash"                      # instrument, as in instruments.json
+TABLE = "us100_cash_m1"                    # DuckDB table for SYMBOL
+START = "2019-05-27"                      # smoke window start (sandbox only)
+END = "2019-06-27"                        # smoke window end (sandbox only)
 TIMEFRAME = "5m"                          # bar timeframe the strategy uses
-FILE_PREFIX = "SSP_SMOKE_2018-01"         # prefix for the two log files
-RUN_FOLDER = "runs/intraday-same-slot-periodicity-momentum/stage3"  # where the logs go
+FILE_PREFIX = "FIRSTHOUR_SMOKE"    # prefix for the two log files
+RUN_FOLDER = "runs/intraday-first-hour-momentum-continuation-short/stage3"  # where the logs go
 # --------------------------------------------------------------------------
 
 STRATEGY_CLASS = getattr(strategy, STRATEGY_CLASS_NAME)

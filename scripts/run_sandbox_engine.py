@@ -57,14 +57,14 @@ from labeled_trade_log import write_labeled_trade_log
 # --------------------------------------------------------------------------
 # EDIT FOR YOUR STRATEGY (see the instructions in the docstring above)
 # --------------------------------------------------------------------------
-STRATEGY_CLASS_NAME = "Intraday_Same_Slot_Periodicity"   # class in strategy.py
+STRATEGY_CLASS_NAME = "Intraday_VWAP_Pullback_Short_Momentum"   # class in strategy.py
 SYMBOL = "US100.cash"                         # instrument, as in instruments.json
 TABLE = "us100_cash_m1"                       # DuckDB table for SYMBOL
 START = "2018-01-01"                      # sandbox window start (Stage 2)
 END = "2020-03-25"                        # sandbox window end (Stage 2)
 TIMEFRAME = "5m"                          # bar timeframe the strategy uses
-FILE_PREFIX = "SSP_SANDBOX"               # prefix for the two log files
-RUN_FOLDER = "runs/intraday-same-slot-periodicity-momentum/stage4"  # where the logs go
+FILE_PREFIX = "VWAPPS_SANDBOX"               # prefix for the two log files
+RUN_FOLDER = "runs/intraday-vwap-pullback-short-momentum/stage4"  # where the logs go
 # --------------------------------------------------------------------------
 
 STRATEGY_CLASS = getattr(strategy, STRATEGY_CLASS_NAME)

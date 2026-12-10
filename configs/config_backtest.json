@@ -1,152 +1,150 @@
 {
-    "engine_mode": "BACKTEST",
-    "portfolio_mode": "SINGLE",
-    "_comment_portfolio_mode": "Supported operational modes: 'SINGLE' (isolated single-strategy evaluation) or 'PORTFOLIO' (hierarchical multi-strategy allocation)",
-    "investor_mandate": {
-        "enabled": false,
-        "selected_tier": 3,
-        "mandate_registry": "configs/risk_mandates.json",
-        "_comment": "Institutional Segregated Managed Account (SMA) Risk Tier Mandate. Set enabled=false for unconstrained strategy baseline evaluation."
-    },
-    "warmup_settings": {
-        "enabled": true,
-        "warmup_days": 30,
-        "_comment": "Pulls historical data prior to start_date to pre-warm rolling indicator buffers (Daily ATR 15 completed trading sessions minimum)."
-    },
-    "single_strategy_settings": {
-        "strategy_class": "Intraday_Noise_Band_Trend_Momentum",
-        "strategy_timeframe": "5m",
-        "target_assets": [
-            "US100.cash"
-        ],
-        "strategy_params": {
-            "session_start_et": 570,
-            "entry_start_et": 580,
-            "entry_end_et": 900,
-            "time_exit_et": 955,
-            "risk_pct": 0.01,
-            "ma_period": 16,
-            "breakout_len": 8,
-            "er_window": 20,
-            "er_threshold": 0.4,
-            "band_mult": 1.0,
-            "atr_window": 78,
-            "atr_stop_window": 14,
-            "sl_mult": 2.0,
-            "bar_minutes": 5,
-            "max_trades_daily": 1,
-            "point_val": 1.0,
-            "lot_step": 0.01
-        },
-        "_comment_single_strategy": "Stage 3 workflow run (intraday-noise-band-trend-momentum): Intraday_Noise_Band_Trend_Momentum, 5-minute bars, US100.cash only per the frozen spec. Active configuration utilized strictly when portfolio_mode is set to SINGLE. Target assets are read from this list (single-strategy override of the top-level target_assets)."
-    },
-    "portfolio_strategy_settings": {
-        "rebalancing_frequency": "NONE",
-        "_comment_rebalancing_frequency": "Periodic macro rebalance interval: 'NONE', '1M', '3M', '6M', or '1Y'.",
-        "strategy_portfolio_construction": {
-            "enabled": false,
-            "warmup_days": 60,
-            "lookback_days": 60,
-            "decay_factor": 0.94,
-            "distance_cut": 0.5,
-            "target_annual_vol": 0.35,
-            "max_portfolio_leverage": 1.0,
-            "drift_threshold": 0.1,
-            "vol_spike_delever_pct": 0.2,
-            "relever_cooling_days": 5,
-            "margin_cap_pct": 1.0,
-            "dust_threshold_usd": 500.0,
-            "_comment_spc": "Hierarchical two-tier risk clustering, Ledoit-Wolf shrinkage, volatility targeting, 10% drift hysteresis, and margin gating."
-        },
-        "strategies": [
-            {
-                "strategy_id": "Vault_Break_US100",
-                "strategy_class": "Vault_Break",
-                "timeframe": "30m",
-                "allocation_pct": 0.34,
-                "target_assets": [
-                    "US100.cash",
-                    "XAUUSD",
-                    "BTCUSD",
-                    "EURUSD",
-                    "USDJPY",
-                    "USOIL.cash"
-                ]
-            },
-            {
-                "strategy_id": "VWAP_Pullback_ADX_US100",
-                "strategy_class": "VWAP_Pullback_ADX",
-                "timeframe": "5m",
-                "allocation_pct": 0.33,
-                "target_assets": [
-                    "US100.cash",
-                    "XAUUSD",
-                    "BTCUSD",
-                    "EURUSD",
-                    "USDJPY",
-                    "USOIL.cash"
-                ]
-            },
-            {
-                "strategy_id": "Overnight_Bias_ORB_US100",
-                "strategy_class": "Overnight_Bias_ORB",
-                "timeframe": "15m",
-                "allocation_pct": 0.33,
-                "target_assets": [
-                    "US100.cash",
-                    "XAUUSD",
-                    "BTCUSD",
-                    "EURUSD",
-                    "USDJPY",
-                    "USOIL.cash"
-                ]
-            }
-        ],
-        "_comment_strategies": "Strategy roster. The sum of allocation_pct across all active strategies must equal exactly 1.00."
-    },
-    "strategy_timeframe": "30m",
-    "_comment_strategy_timeframe": "Fallback base structural timeframe interval: '1m', '5m', '15m', '30m', '1h', '4h', or '1d'",
+ "engine_mode": "BACKTEST",
+ "portfolio_mode": "SINGLE",
+ "_comment_portfolio_mode": "Supported operational modes: 'SINGLE' (isolated single-strategy evaluation) or 'PORTFOLIO' (hierarchical multi-strategy allocation)",
+ "investor_mandate": {
+  "enabled": false,
+  "selected_tier": 3,
+  "mandate_registry": "configs/risk_mandates.json",
+  "_comment": "Institutional Segregated Managed Account (SMA) Risk Tier Mandate. Set enabled=false for unconstrained strategy baseline evaluation."
+ },
+ "warmup_settings": {
+  "enabled": true,
+  "warmup_days": 30,
+  "_comment": "Pulls historical data prior to start_date to pre-warm rolling indicator buffers (Daily ATR 15 completed trading sessions minimum)."
+ },
+ "single_strategy_settings": {
+  "strategy_class": "Intraday_Broken_Level_Retest_Failure_Short",
+  "strategy_timeframe": "5m",
+  "target_assets": [
+   "BTCUSD"
+  ],
+  "strategy_params": {
+   "atr_window": 14,
+   "bar_minutes": 5,
+   "bars_per_day": 276,
+   "entry_cutoff_utc": 1200,
+   "leverage": 10.0,
+   "lot_step": 0.01,
+   "max_trades_daily": 1,
+   "point_val": 1.0,
+   "retest_window_bars": 48,
+   "risk_pct": 0.01,
+   "sl_buffer_mult": 0.5,
+   "time_exit_bars": 24,
+   "time_exit_utc": 1375,
+   "touch_mult": 0.25,
+   "tp_mult": 2.0
+  },
+  "_comment_single_strategy": "Strategy 3 (accepted 2026-12-10): Intraday_Broken_Level_Retest_Failure_Short, V1 (tp_mult 2.0), 5-minute bars, BTCUSD carried from Stage 4 (spec instrument XAUUSD). Full-set backtest 2018-01-01 to 2026-12-03. Frozen spec: ledger/specs/intraday-broken-level-retest-failure-short_baseline.md (baseline tp_mult 1.5; V1 tp_mult 2.0 is the accepted configuration)."
+ },
+ "portfolio_strategy_settings": {
+  "rebalancing_frequency": "NONE",
+  "_comment_rebalancing_frequency": "Periodic macro rebalance interval: 'NONE', '1M', '3M', '6M', or '1Y'.",
+  "strategy_portfolio_construction": {
+   "enabled": false,
+   "warmup_days": 60,
+   "lookback_days": 60,
+   "decay_factor": 0.94,
+   "distance_cut": 0.5,
+   "target_annual_vol": 0.35,
+   "max_portfolio_leverage": 1.0,
+   "drift_threshold": 0.1,
+   "vol_spike_delever_pct": 0.2,
+   "relever_cooling_days": 5,
+   "margin_cap_pct": 1.0,
+   "dust_threshold_usd": 500.0,
+   "_comment_spc": "Hierarchical two-tier risk clustering, Ledoit-Wolf shrinkage, volatility targeting, 10% drift hysteresis, and margin gating."
+  },
+  "strategies": [
+   {
+    "strategy_id": "Vault_Break_US100",
+    "strategy_class": "Vault_Break",
+    "timeframe": "30m",
+    "allocation_pct": 0.34,
     "target_assets": [
-        "BTCUSD",
-        "EURUSD",
-        "USDJPY",
-        "XAUUSD",
-        "USOIL.cash",
-        "US100.cash"
-    ],
-    "_comment_available_universe": "The single list of active instruments, in instruments.json order. Every strategy roster reads from this list; do not add a per-strategy target_assets list.",
-    "benchmark_instrument": null,
-    "_comment_benchmark_instrument": "Benchmark instrument for benchmark-adjusted metrics, or null to disable the benchmark. Step 9 leaves the benchmark disabled; null declares that state rather than implying it by absence.",
-    "portfolio_allocation": {
-        "allocation_model": "INVERSE_VOLATILITY",
-        "_comment_allocation_model": "Supported models: 'INVERSE_VOLATILITY', 'EQUAL_WEIGHT'",
-        "vol_floor": 0.05,
-        "_comment_vol_floor": "Harvey et al. (2018) minimum normalized ATR volatility floor (5.0%)",
-        "max_weight": 0.5,
-        "_comment_max_weight": "Harvey et al. (2018) single-asset concentration ceiling (50.0%)",
-        "lookback_window": 21
-    },
-    "simulation_settings": {
-        "starting_balance": 100000.0,
-        "friction_per_trade_percentage": 0.005,
-        "leverage": 10,
-        "_comment_leverage": "1:N margin ratio. 10x so the ORB-30 1%-risk sizing is taken in full (median OR width implies ~2.5x notional). Confirm this matches your broker margin terms.",
-        "equity_circuit_breaker_usd": 0.0,
-        "_comment_equity_circuit_breaker_usd": "Emergency macro capital protection floor. Set to 0.0 to completely deactivate the firewall.",
-        "_comment_friction_per_trade_percentage": "0.5 bps per side = 1 bp round trip, per Aman 2026-12-08 (was 5 bps/side, 10 bps round trip; Stage 4 was 20 bps round trip)."
-    },
-    "backtest_dates": {
-        "sandbox": {
-            "start": "2018-01-01",
-            "end": "2020-03-25"
-        },
-        "validation": {
-            "start": "2020-03-26",
-            "end": "2024-03-30"
-        },
-        "full": {
-            "start": "2018-01-01",
-            "end": "2026-12-03"
-        }
-    }
+     "US100.cash",
+     "XAUUSD",
+     "BTCUSD",
+     "EURUSD",
+     "USDJPY",
+     "USOIL.cash"
+    ]
+   },
+   {
+    "strategy_id": "VWAP_Pullback_ADX_US100",
+    "strategy_class": "VWAP_Pullback_ADX",
+    "timeframe": "5m",
+    "allocation_pct": 0.33,
+    "target_assets": [
+     "US100.cash",
+     "XAUUSD",
+     "BTCUSD",
+     "EURUSD",
+     "USDJPY",
+     "USOIL.cash"
+    ]
+   },
+   {
+    "strategy_id": "Overnight_Bias_ORB_US100",
+    "strategy_class": "Overnight_Bias_ORB",
+    "timeframe": "15m",
+    "allocation_pct": 0.33,
+    "target_assets": [
+     "US100.cash",
+     "XAUUSD",
+     "BTCUSD",
+     "EURUSD",
+     "USDJPY",
+     "USOIL.cash"
+    ]
+   }
+  ],
+  "_comment_strategies": "Strategy roster. The sum of allocation_pct across all active strategies must equal exactly 1.00."
+ },
+ "strategy_timeframe": "30m",
+ "_comment_strategy_timeframe": "Fallback base structural timeframe interval: '1m', '5m', '15m', '30m', '1h', '4h', or '1d'",
+ "target_assets": [
+  "BTCUSD",
+  "EURUSD",
+  "USDJPY",
+  "XAUUSD",
+  "USOIL.cash",
+  "US100.cash"
+ ],
+ "_comment_available_universe": "The single list of active instruments, in instruments.json order. Every strategy roster reads from this list; do not add a per-strategy target_assets list.",
+ "benchmark_instrument": null,
+ "_comment_benchmark_instrument": "Benchmark instrument for benchmark-adjusted metrics, or null to disable the benchmark. Step 9 leaves the benchmark disabled; null declares that state rather than implying it by absence.",
+ "portfolio_allocation": {
+  "allocation_model": "INVERSE_VOLATILITY",
+  "_comment_allocation_model": "Supported models: 'INVERSE_VOLATILITY', 'EQUAL_WEIGHT'",
+  "vol_floor": 0.05,
+  "_comment_vol_floor": "Harvey et al. (2018) minimum normalized ATR volatility floor (5.0%)",
+  "max_weight": 0.5,
+  "_comment_max_weight": "Harvey et al. (2018) single-asset concentration ceiling (50.0%)",
+  "lookback_window": 21
+ },
+ "simulation_settings": {
+  "starting_balance": 100000.0,
+  "friction_per_trade_percentage": 0.005,
+  "leverage": 10,
+  "_comment_leverage": "1:N margin ratio. 10x so the ORB-30 1%-risk sizing is taken in full (median OR width implies ~2.5x notional). Confirm this matches your broker margin terms.",
+  "equity_circuit_breaker_usd": 0.0,
+  "_comment_equity_circuit_breaker_usd": "Emergency macro capital protection floor. Set to 0.0 to completely deactivate the firewall.",
+  "_comment_friction_per_trade_percentage": "0.5 bps per side = 1 bp round trip, per Aman 2026-12-08 (was 5 bps/side, 10 bps round trip; Stage 4 was 20 bps round trip)."
+ },
+ "backtest_dates": {
+  "sandbox": {
+   "start": "2018-01-01",
+   "end": "2020-03-25"
+  },
+  "validation": {
+   "start": "2020-03-26",
+   "end": "2024-03-30"
+  },
+  "full": {
+   "start": "2018-01-01",
+   "end": "2026-12-03"
+  }
+ }
 }

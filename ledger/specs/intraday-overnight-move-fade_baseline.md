@@ -1,0 +1,49 @@
+<!-- FROZEN BASELINE SPEC — do not edit in place. -->
+<!-- strategy_id: intraday-overnight-move-fade -->
+<!-- family_id: intraday-overnight-move-fade-mean-reversion-of-t-22e9f4b8 -->
+<!-- spec_version: baseline -->
+<!-- content_sha256: b560d1bdf3771d17f27ba4eb061916649059287c04f5122ef7f4cea882c6e321 -->
+<!-- strategy_id: intraday-overnight-move-fade -->
+<!-- family: intraday-overnight-move-fade (mean reversion of the overnight move) -->
+# Strategy name
+Intraday Overnight-Move Fade
+
+# Source
+Lou, Polk & Skouras (2019), "A tug of war: overnight versus intraday expected returns", Journal of Financial Economics 134(1), pp. 1-24; working paper http://www.nber.org/confer/2015/APf15/Lou_Polk_Skouras.pdf (verified open, free). The paper documents that overnight and intraday returns behave differently because different clienteles dominate different parts of the day: institutions trade intraday and against momentum, while individuals' trades execute disproportionately at the open, so the overnight move is disproportionately individual-driven.
+
+# Hypothesis
+1. On the carried mean-reverting-class instrument, fading the overnight move at 07:00 ET (long if the overnight return is negative, short if positive) shows a positive average move net of 1 bp round-trip costs at the 120-bar (10-hour, to 17:00 ET) horizon greater than 0.05R.
+2. The fixed payoff (stop loss 0.5 x |overnight move|, take profit 0.5 x |overnight move|, time exit 17:00 ET) produces positive expectancy and profit factor greater than 1.0 net of costs on validation.
+3. The edge is direction-symmetric (works long and short), since the mechanism (individual-driven overnight move partially reversing once institutional flow arrives) does not depend on the direction of the overnight move.
+
+# Mechanism
+Intraday overnight-move fade (mean reversion of the overnight move): different clienteles dominate different parts of the day. Institutions trade mainly intraday and against momentum; individuals' trades execute disproportionately at the open, so the overnight move (17:00-07:00 ET) is disproportionately individual-driven and contains an overreaction / uninformed-flow component. Once institutional flow arrives in the day session, that component partially reverses. The signal is the overnight return itself, faded in the opposite direction at the 07:00 ET open of the day session. This is a time-series construction the paper does not test directly: the paper documents the overnight-vs-intraday clientele split in the US equities cross-section; fading the overnight move into the day session on a single FX instrument is our construction from that mechanism, not the paper's test. This is NOT an opening-range mechanism (no opening range is measured — distinct from ORB-30), NOT a band breakout (no noise area — distinct from the noise-band family), NOT morning-to-close momentum (the trade is AGAINST the overnight return, not with the first-half-hour return — distinct from Gao 2018), NOT a pullback into a session mean (no session-anchored mean is traded — distinct from the VWAP pullback family), NOT an abnormal-day continuation (the trade is a REVERSAL of the overnight move, not a continuation of it), NOT same-slot periodicity, NOT turn-of-the-month, NOT rest-of-day gamma hedging, NOT time-series momentum (the trade is AGAINST the past return, not with it), NOT a moving-average crossover, NOT overnight drift (that strategy is long-only, conditioned on a down prior day, entered 02:00-03:00 ET and out by 03:00 ET — this strategy fades the overnight move in BOTH directions at 07:00 ET and holds to 17:00 ET), NOT an extreme-move reversal (that fades a 60-minute INTRADAY shock relative to trailing volatility — this fades the overnight SESSION move, a different window and a different scale). One mechanism = one family: fading the 17:00-07:00 ET overnight move at 07:00 ET. Source instrument: US equities cross-section. Target instrument: EURUSD (EUR futures 6E / spot FX proxy) — the London session is its institutional day session and Asian hours are its thin overnight, the cleanest FX analogue of the paper's overnight/intraday split. What differs: our data is CFD OHLC + timestamp only on 5-minute bars (the paper is daily cross-sectional stock returns); our costs are 1 bp round trip; our session is 17:00-07:00 ET overnight / 07:00-17:00 ET day session.
+
+# Entry
+BOTH directions (long and short). 5-minute bars, one entry per day at most, at the 07:00 ET bar close only. Let close_1700 be the close of the 5-minute bar closing at 17:00 ET on the previous ET day, and close_0700 the close of the 5-minute bar closing at 07:00 ET today. The overnight return is ret_on = close_0700 / close_1700 - 1. The entry fires on the 07:00 ET bar (minute_et == 420) when ret_on != 0: if ret_on < 0 (overnight move down), enter LONG; if ret_on > 0 (overnight move up), enter SHORT. The fill is at the next bar's open (engine convention). Maximum 1 trade per day; maximum 1 position at a time; no entry on a day whose 07:00 bar is missing (no bar carries minute_et 420 that day); no entry until the window holds the 17:00 bar (156 bars back). The overnight move in points is move_pts = |close_0700 - close_1700|; R = 0.5 x move_pts. GRID NOTE (measured 2026-12-09 on the EURUSD sandbox): the 17:00 reference bar is located positionally 156 five-minute bars before the 07:00 bar — NOT 168. Fourteen clock hours is 168 five-minute bars, but the EURUSD 5-minute grid is missing 12 bars every day in the 18:05-19:00 ET data gap, so the modal bar distance from a 17:00 close to the next 07:00 close is 156 bars (439 of 578 sandbox days; the rest are DST/holiday shifts of an hour or long weekends). The kernel and the Stage 4 mirror both use the same positional rule, so they agree exactly; the reference IS the 17:00 bar on Tue-Fri. On Mondays the reference is the Friday ~15:55 bar (Friday has no 17:00 bar — its last bar closes 16:55 — and Sunday evening bars sit between Friday and Monday), so Monday's "overnight" move is the weekend move measured from Friday afternoon, i.e. it includes the last hour of Friday's day session; this is a documented consequence of the positional convention on this grid, not a hidden choice. On DST-transition days the reference shifts by up to 12 bars, which the mirror replicates exactly.
+
+# Exits
+Stop loss: 0.5 x |overnight move| in points against the entry (long: entry - 0.5 x move_pts; short: entry + 0.5 x move_pts). Take profit: 0.5 x |overnight move| in points in favour of the entry (long: entry + 0.5 x move_pts; short: entry - 0.5 x move_pts). Time exit: flat at 17:00 ET (time_exit_et 1020) no matter what, and flat on any overnight bar (minute < 07:00 ET) if a position is somehow still open. Labels are exactly SL, TP and TIME_EXIT. R = 0.5 x move_pts. Exits are checked on the bar close only (never the high/low — a wick through a level that closes back does NOT exit), exactly as the engine kernel does. Exit order on a bar: time exit first, then take profit, then stop loss.
+
+# Sizing
+Risk 1.0% of equity per trade (volatility targeting). Cash risk budget = equity x 0.01. Dollar risk per unit = R in points x point value. Position size = cash risk budget / dollar risk per unit, floored, minimum 1.0 unit, capped at 0.99 x allocated equity / entry close floored to the lot step (purchasing-power cap, same convention as idea 3 and ORB-30). Size moves inversely with the overnight move so dollar risk stays 1% of equity. Standard engine sizing applies. No leverage beyond the engine's purchasing-power cap. ENGINE POINT-VALUE NOTE: the engine broker settles PnL at $1 per point per unit for every instrument (realised PnL = price move x units, no contract multiplier), so one engine unit is one currency unit of notional and the kernel sizes with point value 1.0. The registry contract_size for EURUSD (100000) is the live MT5 contract size and does not enter the engine backtest; sizing with it would size as if units were standard lots while the broker settles them as single currency units, understating risk by 100000x. point_val 1.0 is the correct engine convention for EURUSD.
+
+# Parameters
+- entry_et: 420 (07:00 ET, the only entry bar each day)
+- time_exit_et: 1020 (17:00 ET, hard flat)
+- overnight_bars: 156 (5-minute bars from the 17:00 close to the 07:00 close on the EURUSD grid: 14 clock hours is 168 bars, less the 12 bars missing daily in the 18:05-19:00 ET data gap; measured modal distance on the sandbox, see Entry grid note)
+- sl_frac: 0.5 (stop loss = sl_frac x |overnight move| in points)
+- tp_frac: 0.5 (take profit = tp_frac x |overnight move| in points)
+- risk_pct: 0.01 (1% of equity per trade)
+- bar_minutes: 5
+- lookback_bars: 250 (kernel OHLC window; covers the 156-bar overnight window plus wide margin)
+- max_trades_daily: 1
+- point_val: 1.0 (EURUSD engine convention; see Sizing note)
+- lot_step: 0.01
+- leverage: 10.0
+
+# Instruments
+Mean-reverting class: EURUSD (spec instrument; source US equities cross-section, target EURUSD as the FX instrument whose London session is the institutional day session and whose Asian hours are the thin overnight), USDJPY (class alternate). The entry search tests the baseline entry on the spec instrument first, then on USDJPY, and carries forward ONE instrument (best edge, or if no edge best performer by exploration diagnostics with spec instrument as tiebreak). Source instrument: US equities cross-section in the paper; target EURUSD (EUR futures 6E / spot FX proxy). What differs: CFD vs stocks, 5-minute bars, 1 bp round-trip costs, overnight 17:00-07:00 ET / day session 07:00-17:00 ET (the paper is the NYSE overnight close-to-open vs intraday open-to-close split).
+
+# Timeframes
+5-minute bars; one entry per day at the 07:00 ET bar close; hard flat 17:00 ET; history 2018-01-01 to 2026-12-03 (data starts 2018-01-01; splits built from real data in Stage 2).

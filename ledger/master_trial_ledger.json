@@ -1,6 +1,54 @@
 {
   "created": "2026-12-08",
   "families": {
+    "intraday-role-reversal-after-a-broken-support-le-169558d4": {
+      "completed": "2026-12-10",
+      "died_at_stage": null,
+      "family_id": "intraday-role-reversal-after-a-broken-support-le-169558d4",
+      "holdout_used": true,
+      "instruments": [
+        "BTCUSD",
+        "EURUSD",
+        "US100.cash",
+        "USDJPY",
+        "USOIL.cash",
+        "XAUUSD"
+      ],
+      "mechanism": "intraday role reversal after a broken support level (breakeven supply). a prior day's low is a visible support level where buyers clustered. once a 5-minute close breaks below it, those buyers are trapped long at a loss; when price drifts back up toward their entry, they sell to exit at breakeven, so the broken level becomes resistance supplied by trapped longs, not by new shorts. a retest that reaches the level and is rejected (price turns back down through it) confirms the flip: the breakeven supply is real and the sellers who waited for the retest are now in control, so the resumption down should continue. momentum / slow information diffusion: the break alone is noisy (a level can break on a volatility spike with no trapped flow behind it), but the retest filters for breaks where the trapped-long supply actually shows up. family boundary: this is not a stop-loss cascade breakdown (the cascade enters on the break through the level on forced stop-selling; this enters only on the retest rejection, after the break \u2014 different trigger, different causal story: breakeven supply from trapped longs, not stop cascade); not a donchian channel breakdown (the level is the prior utc calendar day's low, a calendar level, not a rolling n-bar channel low); not an orb (not the opening range, no session-open anchor); not a bear-flag breakdown (no impulsive pole and no consolidation flag \u2014 the setup is a level break plus a retest, not a pause-and-resume pattern). source instrument vs target instrument: osler tested intraday exchange rates (fx spot, e.g. usd/jpy, usd/dem) on 5-minute bars; the target is xauusd on 5-minute bars. what differs: instrument (gold cfd versus fx spot \u2014 gold is also a 24-hour market with london/new york sessions, but its daily range is driven by real rates and risk flows rather than fx order books); session (gold trades near-24h with a daily pause, versus fx's continuous session); microstructure (gold has a wider spread in points and a different tick structure, and its support/resistance levels are prior-day extremes rather than osler's round numbers); costs (1 bp round trip assumed here, versus interbank fx spreads in the paper's era). why it should transfer: the mechanism is about trapped positions at a visible level, which is a market-microstructure behaviour (buyers cluster at yesterday's low in every market), not an fx-specific one, and gold's prior-day low is one of the most-watched levels in the metal.",
+      "spec_file": "ledger/specs/intraday-broken-level-retest-failure-short_baseline.md",
+      "stages": {
+        "1": {
+          "note": "Registered as baseline version; trial count 0.",
+          "outcome": "registered"
+        },
+        "4": {
+          "note": "Stage 4: froze 3 variations (parameter) for intraday-broken-level-retest-failure-short; trial count unchanged.",
+          "outcome": "passed"
+        },
+        "5": {
+          "expectancy": 170.44482172878594,
+          "n_trades": 280,
+          "note": "Stage 5: validated baseline (count 0) and 1 variation(s) in order on BTCUSD; trial count 0 -> 1; variation 1 passed the gate.",
+          "outcome": "passed",
+          "profit_factor": 1.1899418554308494,
+          "recall": 0.3717277486910995,
+          "total_pnl": 47724.550084060065
+        },
+        "6": {
+          "comparison": "holdout held up against validation",
+          "expectancy": 169.67442930960107,
+          "n_trades": 242,
+          "note": "Stage 6 (variation V1 \u2014 Aman's choice, tp_mult 1.5 -> 2.0): holdout run once on BTCUSD (960341 bars, 242 closed trades, expectancy 169.674 (0.171 R), profit factor 1.221, recall 0.359); validation V1 was n=280, expectancy 249.229 (249.229 R), PF 1.253, recall 0.372. Comparison: holdout held up against validation. Trial count unchanged (1). Holdout is now used and can never be read again for this family. Aman decides pass / fail.",
+          "outcome": "held_up",
+          "profit_factor": 1.2209756564167205,
+          "recall": 0.35919540229885055,
+          "total_pnl": 41061.21189292346
+        }
+      },
+      "status": "passed",
+      "strategy_id": "intraday-broken-level-retest-failure-short",
+      "trial_count": 1
+    },
     "intraday-trend-continuation-after-price-exits-a-9b0c1fe9": {
       "completed": "2026-12-09",
       "died_at_stage": null,

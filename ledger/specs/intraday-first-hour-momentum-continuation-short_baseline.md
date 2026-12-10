@@ -1,0 +1,49 @@
+<!-- FROZEN BASELINE SPEC — do not edit in place. -->
+<!-- strategy_id: intraday-first-hour-momentum-continuation-short -->
+<!-- family_id: the-opening-half-hour-reflects-the-initial-direc-b46e2e19 -->
+<!-- spec_version: baseline -->
+<!-- content_sha256: b27fc9116f9fd3de7719a0db5ea01623f2b2506eda7b242fdd7881206a8e1e06 -->
+# Strategy name
+Intraday First Hour Momentum Continuation Short
+
+# Source
+Gao, Han, Li & Zhou (2018), "Market intraday momentum", Journal of Financial Economics 129(2), 394-414 — free working-paper version: https://c.mql5.com/forextsd/forum/173/intraday_momentum_-_the_first_half-hour_return_predicts_the_last_half-hour_return.pdf (also IDEAS/RePEc abstract: https://ideas.repec.org/a/eee/jfinec/v129y2018i2p394-414.html). Finding on SPY 1993-2013: the first half-hour return (09:30-10:00 ET, measured from the previous day's close) significantly predicts the last half-hour return (15:30-16:00 ET), R-squared 1.6%, t-stat > 4; a long-short strategy trading only the last half-hour on the first half-hour's sign earns ~6.34% annualised before costs. Entry, exit and sizing below are Aman's own, per the IDEA RULE (never copy the paper as it is); the paper gives the mechanism only, no tradeable entry/exit/sizing.
+
+# Hypothesis
+1. On US100.cash, on days when the first-half-hour return r1 (close of the 10:00 ET bar divided by the prior ET day's last close, minus 1) is below -0.10%, the last half-hour (15:30-16:00 ET) return is negative on average net of 1 bp round-trip costs: mean net move at the 6-bar holding horizon > 0.
+2. The continuation is stronger on days with a larger first-half-hour drop (more negative r1 predicts a larger last-half-hour drop).
+3. The sign predicts the sign: on days with a positive first-half-hour return the last half-hour does not fall on average, so the effect is directional continuation, not a generic late-day drift down.
+
+# Mechanism
+The opening half-hour reflects the initial directional impulse from overnight news; that impulse is incompletely incorporated and reasserts itself in the final half-hour as institutional order flow accelerates into the close. Proposed explanations in the paper: day-trader behaviour (the disposition effect — day traders who bought the open and are sitting on losses hold on and sell into the close) and strategic trading of informed traders (they trade slowly early so as not to reveal themselves, then accelerate into the close). Momentum / slow information diffusion: the first-half-hour return is the observable footprint of an incompletely discovered price move, and the last half-hour is where the discovery completes. Short-only leg: a negative first-half-hour return predicts a negative last-half-hour return. Family boundary: this is NOT ORB-30 (that breaks the first-30-minute RANGE high/low at any time after the range forms; this trades only the last half-hour, conditioned on the first half-hour's RETURN sign, with no range level); NOT abnormal-day continuation (that triggers on the running daily return crossing an EWMA abnormal threshold at any time of day and holds to midnight; this uses only the first-half-hour return and trades only the last half-hour); NOT time-series momentum (that uses past multi-period returns as a sign filter across the day; this is the specific first-half-hour to last-half-hour intraday link); NOT London to NY continuation (different session pair and different conditioning variable). Source instrument vs target instrument: the paper tested SPY (US equities, exchange session 09:30-16:00 ET, daily bars 1993-2013); the target is US100.cash (NQ proxy CFD) on 5-minute bars. What differs: session (exchange hours versus a near-24h CFD session — the first and last half-hours are the cash-session open/close, but the CFD trades overnight, so the "prior day's close" is the last 5-minute bar before midnight ET, not the 16:00 cash close); instrument (broad-market ETF versus a tech-heavy Nasdaq-100 CFD — more volatile, larger overnight gaps, so the first-half-hour impulse is noisier); timeframe (the paper's half-hour returns versus 5-minute bars here — the first half-hour is six 5-minute bars, the last half-hour is six 5-minute bars); microstructure (ETF creation/redemption versus CFD market-maker pricing; no single-stock jumps in the index, but the CFD price can gap over the weekend); costs (1 bp round trip assumed here, versus the paper's before-costs 6.34% annualised). Why it should transfer: the mechanism is about how traders behave around the cash open and close (day traders, informed traders, institutional close flow), and those participants and their timing constraints exist in the Nasdaq-100 CFD exactly because its price is anchored to the same cash session. Thinness note: this idea trades only the last half-hour of the session, one trade per day at most — trade counts will be thin (roughly one signal per day, only on days the first half-hour is negative beyond the threshold). That thinness is inherent to the mechanism and is recorded honestly, not padded.
+
+# Entry
+Short only. 5-minute bars. First half-hour return r1 = close of the 10:00 ET bar (the 5-minute bar timestamped 10:00 ET, covering 09:56-10:00) divided by the close of the last 5-minute bar of the prior ET day, minus 1. Entry on the 15:30 ET bar (the 5-minute bar timestamped 15:30 ET): if r1 < -0.10% (r1_threshold -0.001), enter short at that bar's close. Maximum 1 trade per ET day by construction (there is only one 15:30 bar per day). No entry if the 10:00 ET bar is missing that day (r1 cannot be computed), or if there is no prior ET day close in the window. The entry signal is evaluated on the bar's close; the fill is at the next minute bar's open (engine convention).
+
+# Exits
+Stop loss: entry close + 1.0 x |r1| x entry close (sl_mult 1.0); R = stop loss minus entry close = |r1| x entry close. Take profit: entry close - 1.0 x R (tp_mult 1.0). Time exit: flat at the 16:00 ET bar (time_exit_et 960, the 5-minute bar timestamped 16:00 ET, covering 15:56-16:00), or after 6 bars held (time_exit_bars 6), whichever comes first; any position still open at the next ET day boundary is flattened as a time exit. Labels are exactly SL, TP and TIME_EXIT. Exits are decided on 5-minute bar closes (engine convention); the stop loss and take profit are locked at entry and never move. The last half-hour is short, so the target is capped at 1.0R: a full 1.5R target would usually sit beyond the 16:00 close and the time exit would do all the work, so 1.0R keeps the target reachable inside the window.
+
+# Sizing
+Risk 1.0% of equity per trade. Cash risk budget = equity x 0.01. Dollar risk per unit = R in points x point value (US100.cash point value 1.0 from instruments.json). Position size = floor(cash risk budget / dollar risk per unit), at least 1 unit, floored to the lot step (0.01), capped at 0.99 x allocated equity / entry close floored to the lot step (purchasing-power cap, same convention as ORB-30 and the noise-band strategy). Size moves inversely with R so dollar risk stays 1% of equity.
+
+# Parameters
+- first_half_hour_end_et: 600 (10:00 ET, the bar whose close defines r1)
+- entry_minute_et: 930 (15:30 ET, the only entry bar of the day)
+- time_exit_et: 960 (16:00 ET, time exit cutoff, minutes from midnight ET)
+- r1_threshold: -0.001 (-0.10%, the first-half-hour return must be below this to enter short)
+- sl_mult: 1.0 (stop loss = entry + this x |r1| x entry)
+- tp_mult: 1.0 (take profit = entry - this x R)
+- time_exit_bars: 6 (time exit, bars after entry)
+- risk_pct: 0.01 (1.0% equity risk per trade)
+- bar_minutes: 5 (5-minute bars)
+- max_trades_daily: 1 (one trade per ET day, by construction)
+- bars_per_day: 255 (modal 5-minute bars per UTC day on US100.cash; BTCUSD 276, XAUUSD 264, USOIL.cash 264 — the engine runs 23h days, so fixed 288-bars/day day arithmetic is wrong; day logic uses the ET day id, and bars_per_day is recorded as the modal day length)
+- point_val: 1.0 (US100.cash contract size from instruments.json; overridden by the registry when a symbol is given)
+- lot_step: 0.01 (from instruments.json)
+- leverage: 1.0 (broker leverage is set to 10.0 by the config/drivers at run time)
+
+# Instruments
+Spec instrument: US100.cash. Momentum class for Stage 4: BTCUSD, US100.cash, XAUUSD, USOIL.cash. Source instrument (paper): SPY, US equities, exchange session. Target instrument: US100.cash, 5-minute bars. What differs is recorded in Mechanism. All thresholds are instrument-relative (returns, R multiples), never absolute points of another instrument.
+
+# Timeframes
+Timeframe 5m. Session: US cash session 09:30-16:00 ET; the signal is measured at 10:00 ET and traded 15:30-16:00 ET only. History 2018-01-01 to 2026-12-03. Splits: sandbox 2018-01-01 to 2020-03-25, validation 2020-03-26 to 2024-03-30, holdout 2024-03-31 to 2026-12-03 (25/45/30, 1-day embargo). Engine clock note: this strategy runs on the ET clock (the dispatcher passes minute_et / day_et to this strategy type, and generate_signal computes ET minutes from the bar timestamp), because the spec's windows are the cash-session ET times. DST is handled by the engine's America/New_York timezone conversion of each bar timestamp, so the 09:30 / 10:00 / 15:30 / 16:00 ET windows stay anchored to the cash session year-round — a fixed UTC window would misalign by an hour across the DST change (13:30-14:00 UTC in EST versus 14:30-15:00 UTC in EDT) and is NOT used. The prior day's close is the close of the last 5-minute bar of the prior ET day (the bar immediately before the first bar of the current ET day), located in the kernel by a candle counter (bars since midnight ET), never by minute arithmetic — the known latent kernel defect (missing M1 rows at 5-minute boundary minutes break wall-clock minute arithmetic) is avoided by packing the counter in the state field, as the Donchian fix did.
