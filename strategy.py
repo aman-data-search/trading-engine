@@ -29,6 +29,7 @@ from typing import Dict, List, Tuple, Any, Optional
 from collections import deque
 import numpy as np
 import pandas as pd
+from zoneinfo import ZoneInfo
 from numba import njit
 from core_interfaces import Strategy, PortfolioStrategy
 
@@ -1348,6 +1349,10 @@ BARS_PER_DAY_BY_SYMBOL = {
     "XAUUSD": 264,
     "US100.cash": 255,
     "USOIL.cash": 264,
+    # FX trades 23h/day = 1380 M1 bars = 276 five-minute bars (measured
+    # 2026-12-11 from eurusd_m1 / usdjpy_m1, sandbox modal day count).
+    "EURUSD": 276,
+    "USDJPY": 276,
 }
 
 
@@ -1979,6 +1984,7 @@ class Intraday_Broken_Level_Retest_Failure_Short(Strategy):
     # }
 
 
+
 # ==============================================================================
 # UNIVERSAL STRATEGY METADATA RESOLVER
 # ==============================================================================
@@ -2047,7 +2053,9 @@ def evaluate_strategy_step_levels(strat_type: int,
                                   minute_utc: int = 0,
                                   day_utc: int = 0,
                                   minute_et: int = 0,
-                                  day_et: int = 0) -> Tuple[int, float, int, float, float]:
+                                  day_et: int = 0,
+                                  minute_lon: int = 0,
+                                  day_lon: int = 0) -> Tuple[int, float, int, float, float]:
     """
     Central JIT Strategy Dispatcher (with exit levels):
     Routes integer strat_type directly to the static evaluate_jit method and
@@ -2085,7 +2093,9 @@ def evaluate_strategy_step(strat_type: int,
                            minute_utc: int = 0,
                            day_utc: int = 0,
                            minute_et: int = 0,
-                           day_et: int = 0) -> Tuple[int, float]:
+                           day_et: int = 0,
+                           minute_lon: int = 0,
+                           day_lon: int = 0) -> Tuple[int, float]:
     """
     Central JIT Strategy Dispatcher:
     Routes integer strat_type directly to the static evaluate_jit method.
@@ -2094,7 +2104,8 @@ def evaluate_strategy_step(strat_type: int,
     """
     new_state, target_u, _exit_reason, _stop_loss, _take_profit = evaluate_strategy_step_levels(
         strat_type, close_price, ohlc_window, position_state, current_units,
-        allocated_equity, params, minute_utc, day_utc, minute_et, day_et
+        allocated_equity, params, minute_utc, day_utc, minute_et, day_et,
+        minute_lon, day_lon
     )
     return new_state, target_u
 

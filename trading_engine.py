@@ -227,6 +227,8 @@ def _fast_single_strategy_kernel(
     utc_days: np.ndarray,
     et_minutes: np.ndarray,
     et_days: np.ndarray,
+    london_minutes: np.ndarray,
+    london_days: np.ndarray,
     asset_col_indices: np.ndarray,
     boundary_mask: np.ndarray,
     strat_type: int,
@@ -482,10 +484,13 @@ def _fast_single_strategy_kernel(
                         day_utc = utc_days[i]
                         minute_et = et_minutes[i]
                         day_et = et_days[i]
+                        minute_lon = london_minutes[i]
+                        day_lon = london_days[i]
 
                         new_state, target_u, exit_reason, eval_sl, eval_tp = evaluate_strategy_step_levels(
                             strat_type, close_p, ohlc_w, position_state_arr[a], curr_u,
-                            allocated_b, strat_params, minute_utc, day_utc, minute_et, day_et
+                            allocated_b, strat_params, minute_utc, day_utc, minute_et, day_et,
+                            minute_lon, day_lon
                         )
 
                         # Stage 3 (Step 7): capture the levels set at entry and
@@ -1503,6 +1508,18 @@ class CentralPortfolioEngine:
         self.et_minutes = np.ascontiguousarray(tz_index.hour * 60 + tz_index.minute, dtype=np.int64)
         self.et_days = np.ascontiguousarray(tz_index.year * 10000 + tz_index.month * 100 + tz_index.day, dtype=np.int64)
 
+        # 3. Projected London Coordinates (16:00 London WMR fix sessions).
+        # Europe/London via tz_convert handles DST (BST/GMT) — never a
+        # fixed UTC offset. Strategies on the London clock (type 37)
+        # read these through the dispatcher's minute_lon / day_lon slots.
+        if self.matrix_df.index.tz is None:
+            lon_index = self.matrix_df.index.tz_localize('UTC').tz_convert('Europe/London')
+        else:
+            lon_index = self.matrix_df.index.tz_convert('Europe/London')
+
+        self.london_minutes = np.ascontiguousarray(lon_index.hour * 60 + lon_index.minute, dtype=np.int64)
+        self.london_days = np.ascontiguousarray(lon_index.year * 10000 + lon_index.month * 100 + lon_index.day, dtype=np.int64)
+
         self.col_names = list(self.matrix_df.columns)
         self.raw_data_matrix = np.ascontiguousarray(self.matrix_df.to_numpy(), dtype=np.float64)
         self.n_intervals = len(self.timestamps)
@@ -1639,6 +1656,8 @@ class CentralPortfolioEngine:
             utc_days=self.utc_days,
             et_minutes=self.et_minutes,
             et_days=self.et_days,
+            london_minutes=self.london_minutes,
+            london_days=self.london_days,
             asset_col_indices=self.asset_col_indices,
             boundary_mask=self.is_complete_array,
             strat_type=strat_type,
