@@ -1,10 +1,10 @@
-"""Stage 6 holdout driver — GENERIC, frozen variation V1, joint run.
+"""Stage 6 holdout driver — GENERIC, frozen passing variation, joint run.
 
 Runs the frozen Stage 5-passing variation of each listed strategy
 exactly ONCE on the locked holdout (2024-03-31 to 2026-12-03) via
 holdout.run_holdout, jointly with Aman (his order in chat). Before
 either holdout is touched, a sanity check reproduces each strategy's
-Stage 5 V1 validation result (n and expectancy) through the exact
+Stage 5 passing-variation validation result (n and expectancy) through the exact
 code path the holdout will use; any mismatch aborts before unlock.
 
 Costs: 0.5 bps/side (1 bp round trip), leverage 10, balance $100,000,
@@ -47,28 +47,18 @@ TIMEFRAME = "5m"
 CONFIG_PATH = "configs/config_backtest.json"
 JOBS = [
     {
-        "strategy_id": "intraday-weekend-gap-fade",
-        "class_name": "Intraday_Weekend_Gap_Fade",
-        "symbol": "XAUUSD",
-        "variation_number": 1,
-        "params": {"mechanism": 6, "atr_window": 14, "stretch_mult": 1.5,
-                   "sl_mult": 1.0, "tp_mult": 1.5, "time_exit_bars": 24,
-                   "entry_mode": 0, "risk_pct": 0.01, "bar_minutes": 5,
-                   "max_trades_daily": 1, "aux_mult": 0.75, "leverage": 10.0},
-        "run_dir": "runs/intraday-weekend-gap-fade",
-        "file_prefix": "WKGAP_HOLDOUT_variation_1",
-    },
-    {
-        "strategy_id": "intraday-london-open-drive-reversal",
-        "class_name": "Intraday_London_Open_Drive_Reversal",
+        "strategy_id": "intraday-options-expiry-pressure-fade",
+        "class_name": "Intraday_Options_Expiry_Pressure_Fade",
         "symbol": "USOIL.cash",
-        "variation_number": 1,
-        "params": {"mechanism": 7, "atr_window": 14, "stretch_mult": 2.0,
-                   "sl_mult": 1.0, "tp_mult": 1.5, "time_exit_bars": 24,
+        "variation_number": 2,
+        "variation_desc": "time_exit_bars 24 -> 12",
+        "params": {"mechanism": 17, "atr_window": 14, "stretch_mult": 2.0,
+                   "sl_mult": 1.0, "tp_mult": 1.0, "time_exit_bars": 12,
                    "entry_mode": 0, "risk_pct": 0.01, "bar_minutes": 5,
-                   "max_trades_daily": 1, "aux_mult": 0.75, "leverage": 10.0},
-        "run_dir": "runs/intraday-london-open-drive-reversal",
-        "file_prefix": "LONDRV_HOLDOUT_variation_1",
+                   "max_trades_daily": 1, "point_val": 100.0, "lot_step": 0.01,
+                   "leverage": 10.0, "bars_per_day": 264, "aux_mult": 1.5},
+        "run_dir": "runs/intraday-options-expiry-pressure-fade",
+        "file_prefix": "OPEXP_HOLDOUT_variation_2",
     },
 ]
 # --------------------------------------------------------------------------
@@ -117,19 +107,29 @@ def prepare(job):
 
     val = json.load(open(val_path))
     job["validation_report"] = val
-    assert val["strategy_id"] == job["strategy_id"]
+    assert val.get("strategy_id", val.get("strategy")) == job["strategy_id"]
     assert val["symbol"] == job["symbol"]
     assert val.get("passed_variation") == job["variation_number"]
     v1 = [v for v in val["variations"]
           if v["run"] == "variation_%d" % job["variation_number"] and v["tested"]]
     assert len(v1) == 1
     v1 = v1[0]
-    assert v1["gate"]["passed"], "V1 did not pass Stage 5"
-    assert v1["params_used"] == job["params"], (
-        "params mismatch: job %r vs stage5 %r" % (job["params"], v1["params_used"]))
+    assert v1["gate"]["passed"], "variation did not pass Stage 5"
+    params_used = v1.get("params_used")
+    if params_used is None:
+        # Slim report (run_batch_stages): reconstruct from baseline params
+        # plus the frozen variation change recorded in stage4/variations.json.
+        frozen = json.load(open(os.path.join(
+            job["run_dir"], "stage4/variations.json")))
+        change = frozen[job["variation_number"] - 1]["change"]
+        params_used = dict(val["params"])
+        assert params_used[change["parameter"]] == change["from"], change
+        params_used[change["parameter"]] = change["to"]
+    assert params_used == job["params"], (
+        "params mismatch: job %r vs stage5 %r" % (job["params"], params_used))
     job["v1_validation"] = v1
-    print("[STAGE6] %s: V1 params verified == Stage 5 params_used; gate passed"
-          % job["strategy_id"], flush=True)
+    print("[STAGE6] %s: V%d params verified == Stage 5 params_used; gate passed"
+          % (job["strategy_id"], job["variation_number"]), flush=True)
 
     ledger = trial_ledger.load_ledger(ledger_path)
     family_id, found = trial_ledger.find_strategy(ledger, job["strategy_id"])
@@ -148,7 +148,7 @@ def prepare(job):
     print("[STAGE6] %s: holdout state %s, window 2024-03-31..2026-12-03, trials %d"
           % (job["strategy_id"], state, job["trials_before"]), flush=True)
 
-    # Sanity: reproduce V1 validation exactly, before any unlock.
+    # Sanity: reproduce passing-variation validation exactly, before any unlock.
     loader = SplitAwareDataLoader(db_path="quant_vault.duckdb",
                                   manifest_path=manifest_path)
     bars_df = validation.load_validation_bars(loader, job["symbol"])
@@ -157,9 +157,9 @@ def prepare(job):
                       bars_df, TIMEFRAME)
     trades = validation._normalize_labelled_trades(raw)
     m = validation.compute_metrics(trades)
-    print("[STAGE6-SANITY] %s validation V1: n=%d exp=%.4f PF=%.4f "
+    print("[STAGE6-SANITY] %s validation V%d: n=%d exp=%.4f PF=%.4f "
           "(stage5 n=%d exp=%.4f PF=%.4f)"
-          % (job["strategy_id"], m["n_trades"], m["expectancy"],
+          % (job["strategy_id"], job["variation_number"], m["n_trades"], m["expectancy"],
              m["profit_factor"], v1["n_trades"], v1["expectancy"],
              v1["profit_factor"]), flush=True)
     assert m["n_trades"] == v1["n_trades"], "sanity n mismatch"
@@ -174,7 +174,7 @@ def run_job(job):
     os.makedirs(logs_dir, exist_ok=True)
     loader = SplitAwareDataLoader(db_path="quant_vault.duckdb",
                                   manifest_path=job["manifest_path"])
-    print("[STAGE6] %s: running V1 once on holdout ..." % job["strategy_id"],
+    print("[STAGE6] %s: running V%d once on holdout ..." % (job["strategy_id"], job["variation_number"]),
           flush=True)
     report = holdout.run_holdout(
         loader, job["symbol"], cls, copy.deepcopy(job["params"]),
@@ -204,28 +204,29 @@ def run_job(job):
     v1 = job["v1_validation"]
     trial_ledger.add_stage_entry(
         job["ledger"], job["strategy_id"], 6,
-        "Stage 6 (variation V1, joint holdout ordered by Aman 2026-12-12): "
-        "holdout run once on %s (%d bars %s to %s, %d closed trades, win rate "
-        "%s, expectancy %s (%s R), profit factor %s, total PnL %s, max "
-        "drawdown %s, labels %s); validation V1 was n=%d, expectancy %s "
-        "(%s R), PF %s. Comparison: %s. Trial count unchanged (%d). "
-        "Holdout is now used and can never be read again for this family. "
-        "Aman decides pass / fail; nothing archived."
-        % (job["symbol"], report["bars"], report["bars_start"],
+        ("Stage 6 (variation V%d (%s), joint holdout ordered by Aman "
+         "2026-12-13): holdout run once on %s (%d bars %s to %s, %d closed "
+         "trades, win rate %s, expectancy %s (%s R), profit factor %s, "
+         "total PnL %s, max drawdown %s, labels %s); validation was n=%d, "
+         "expectancy %s (%s R), PF %s. Comparison: %s. Trial count "
+         "unchanged (%d). Holdout is now used and can never be read again "
+         "for this family. Aman decides pass / fail; nothing archived."
+         % (job["variation_number"], job.get("variation_desc", ""),
+            job["symbol"], report["bars"], report["bars_start"],
            report["bars_end"], r["n_trades"], holdout._fmt(r["win_rate"]),
            holdout._fmt(r["expectancy"]), holdout._fmt(r["expectancy_R"]),
            holdout._fmt(r["profit_factor"]), holdout._fmt(r["total_pnl"]),
            holdout._fmt(r["max_drawdown"]), r["label_counts"],
            v1["n_trades"], holdout._fmt(v1["expectancy"]),
            holdout._fmt(v1["expectancy_R"]), holdout._fmt(v1["profit_factor"]),
-           report["comparison"]["summary"], job["trials_before"]))
+           report["comparison"]["summary"], job["trials_before"])))
     trial_ledger.save_ledger(job["ledger"], job["ledger_path"])
 
     report_json = os.path.join(logs_dir, "holdout_report.json")
     report_txt = os.path.join(logs_dir, "holdout_report.txt")
     holdout.write_report(report, report_json)
     extra = ["",
-             "Variation tested: V1 (tp_mult 1.0 -> 1.5)",
+             "Variation tested: V%d (%s)" % (job["variation_number"], job.get("variation_desc","")),
              "Broker: balance $%.0f, friction %.1f bps/side (1 bp round trip), "
              "broker leverage 1:%d (as Stage 5 actually ran; params leverage=10)" % (STARTING_BALANCE, FRICTION_BPS, int(LEVERAGE)),
              "Per-year breakdown (holdout, by exit year):"]
@@ -268,7 +269,7 @@ def main():
 
     for job in JOBS:
         prepare(job)
-    print("[STAGE6] both sanity checks passed; unlocking holdouts now.",
+    print("[STAGE6] sanity checks passed; unlocking holdout now.",
           flush=True)
     for job in JOBS:
         run_job(job)
