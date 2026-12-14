@@ -54,10 +54,26 @@ def _strategy_accepts_symbol(strategy_cls):
 # evaluate_jit at the decision bar. A forced close (mandate liquidation,
 # early-close auto-flatten) with no strategy exit reason falls back to a
 # price-vs-levels comparison, and to TIME_EXIT when neither level was crossed.
-# labelled_log columns (12):
+# labelled_log columns (16):
 #   0 trade_id, 1 asset_idx, 2 direction (+1 long / -1 short),
 #   3 entry_idx, 4 entry_price, 5 exit_idx, 6 exit_price,
-#   7 stop_loss, 8 take_profit, 9 label_code, 10 realized_pnl, 11 duration_bars
+#   7 stop_loss, 8 take_profit, 9 label_code, 10 realized_pnl, 11 duration_bars,
+#   12 mae_r, 13 mfe_r, 14 mae_pnl, 15 mfe_pnl
+#
+# MAE/MFE (added 2026-12-14, Aman): intrabar excursion measured on M1 bar
+# high/low. Window convention: from the entry bar (fill at its open, so its
+# full range counts) through the last bar before the exit-fill bar, plus the
+# exit fill price itself. Forced closes at a bar close (auto-flatten /
+# mandate liquidation) include that bar's full range, since the position was
+# open through it. Sign convention: MAE_R <= 0, MFE_R >= 0; currency columns
+# carry the same sign. Excursion is measured from the ORIGINAL entry price
+# and ORIGINAL units opened (scale-ups do not reset it; flips close one
+# trade and open another). risk = |entry_price - stop_loss|; when there is
+# no stop (stop_loss <= 0) risk is undefined and the R columns are 0.0 while
+# the currency columns are still computed. Currency basis matches the
+# kernel PnL exactly: excursion_points x units (point value is already
+# inside the sized units). Entry fill includes friction; excursion is gross
+# of exit friction. Pure measurement: no signal/fill/PnL path reads these.
 
 
 @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
@@ -79,9 +95,58 @@ def _labelled_fallback_label(direction, fill_price, stop_loss, take_profit):
 
 
 @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _labelled_excursion(direction, exc_entry, stop_loss, units_open, min_price, max_price):
+    """Signed MAE/MFE in R and currency from the tracked intrabar extremes.
+
+    Returns (mae_r, mfe_r, mae_pnl, mfe_pnl) with mae <= 0 <= mfe. R is 0.0
+    when there is no stop (risk undefined); currency is always computed on
+    the kernel PnL basis (excursion_points x units opened)."""
+    if direction > 0.0:
+        mae_pts = min_price - exc_entry
+        mfe_pts = max_price - exc_entry
+    else:
+        mae_pts = -(max_price - exc_entry)
+        mfe_pts = exc_entry - min_price
+    if mae_pts > 0.0:
+        mae_pts = 0.0
+    if mfe_pts < 0.0:
+        mfe_pts = 0.0
+    mae_r = 0.0
+    mfe_r = 0.0
+    if stop_loss > 0.0:
+        risk = abs(exc_entry - stop_loss)
+        if risk > 0.0:
+            mae_r = mae_pts / risk
+            mfe_r = mfe_pts / risk
+    return mae_r, mfe_r, mae_pts * units_open, mfe_pts * units_open
+
+
+def _labelled_excursion_py(direction, exc_entry, stop_loss, units_open, min_price, max_price):
+    """Python twin of _labelled_excursion for the fallback loop (same
+    definitions; direction is "LONG"/"SHORT" here)."""
+    if direction == "LONG":
+        mae_pts = min_price - exc_entry
+        mfe_pts = max_price - exc_entry
+    else:
+        mae_pts = -(max_price - exc_entry)
+        mfe_pts = exc_entry - min_price
+    mae_pts = min(mae_pts, 0.0)
+    mfe_pts = max(mfe_pts, 0.0)
+    mae_r = 0.0
+    mfe_r = 0.0
+    if stop_loss > 0.0:
+        risk = abs(exc_entry - stop_loss)
+        if risk > 0.0:
+            mae_r = mae_pts / risk
+            mfe_r = mfe_pts / risk
+    return mae_r, mfe_r, mae_pts * units_open, mfe_pts * units_open
+
+
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
 def _labelled_emit_row(labelled_log, labelled_counter, trade_id, asset_idx,
                        direction, entry_idx, entry_price, exit_idx, exit_price,
-                       stop_loss, take_profit, label_code, realized_pnl):
+                       stop_loss, take_profit, label_code, realized_pnl,
+                       mae_r, mfe_r, mae_pnl, mfe_pnl):
     idx = labelled_counter[0]
     if idx < labelled_log.shape[0]:
         labelled_log[idx, 0] = float(trade_id)
@@ -96,6 +161,10 @@ def _labelled_emit_row(labelled_log, labelled_counter, trade_id, asset_idx,
         labelled_log[idx, 9] = float(label_code)
         labelled_log[idx, 10] = float(realized_pnl)
         labelled_log[idx, 11] = float(exit_idx - entry_idx)
+        labelled_log[idx, 12] = float(mae_r)
+        labelled_log[idx, 13] = float(mfe_r)
+        labelled_log[idx, 14] = float(mae_pnl)
+        labelled_log[idx, 15] = float(mfe_pnl)
         labelled_counter[0] = idx + 1
 
 
@@ -103,6 +172,7 @@ def _labelled_emit_row(labelled_log, labelled_counter, trade_id, asset_idx,
 def _labelled_close_position(a, fill_price, pnl, bar_idx,
                              pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                              pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                              labelled_log, labelled_counter):
     """Emit the labelled row for a tracked open position that just closed."""
     if pos_trade_id[a] == 0:
@@ -112,10 +182,23 @@ def _labelled_close_position(a, fill_price, pnl, bar_idx,
     else:
         label_code = _labelled_fallback_label(float(pos_direction[a]), fill_price,
                                               pos_sl[a], pos_tp[a])
+    # MAE/MFE window ends at the exit fill: fold the fill price itself into
+    # the tracked extremes (the exit-fill bar's range is not counted).
+    min_price = pos_min_price[a]
+    max_price = pos_max_price[a]
+    if fill_price > 0.0 and not np.isnan(fill_price):
+        if fill_price < min_price:
+            min_price = fill_price
+        if fill_price > max_price:
+            max_price = fill_price
+    mae_r, mfe_r, mae_pnl, mfe_pnl = _labelled_excursion(
+        float(pos_direction[a]), pos_exc_entry[a], pos_sl[a], pos_units_open[a],
+        min_price, max_price)
     _labelled_emit_row(labelled_log, labelled_counter, pos_trade_id[a], a,
                        float(pos_direction[a]), pos_entry_idx[a], pos_entry_price[a],
                        bar_idx, fill_price, pos_sl[a], pos_tp[a], label_code,
-                       pos_partial_pnl[a] + pnl)
+                       pos_partial_pnl[a] + pnl,
+                       mae_r, mfe_r, mae_pnl, mfe_pnl)
     pos_trade_id[a] = 0
     pos_direction[a] = 0
     pos_entry_idx[a] = -1
@@ -124,12 +207,17 @@ def _labelled_close_position(a, fill_price, pnl, bar_idx,
     pos_tp[a] = 0.0
     pos_exit_reason[a] = 0
     pos_partial_pnl[a] = 0.0
+    pos_min_price[a] = 0.0
+    pos_max_price[a] = 0.0
+    pos_exc_entry[a] = 0.0
+    pos_units_open[a] = 0.0
 
 
 @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
 def _labelled_open_position(a, new_units, entry_price, bar_idx, pend_sl, pend_tp,
                             pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
-                            pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl, next_trade_id):
+                            pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open, next_trade_id):
     """Assign a Trade_ID and store the entry levels for a newly opened position."""
     tid = next_trade_id[0]
     next_trade_id[0] = tid + 1
@@ -141,22 +229,31 @@ def _labelled_open_position(a, new_units, entry_price, bar_idx, pend_sl, pend_tp
     pos_tp[a] = pend_tp[a]
     pos_exit_reason[a] = 0
     pos_partial_pnl[a] = 0.0
+    # MAE/MFE tracking starts at the entry fill; the entry bar's high/low
+    # are folded in by the kernel loop later in the same bar.
+    pos_min_price[a] = entry_price
+    pos_max_price[a] = entry_price
+    pos_exc_entry[a] = entry_price
+    pos_units_open[a] = abs(new_units)
 
 
 @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
 def _labelled_track_fill(a, prev_units, new_units, fill_price, entry_price_after, pnl, bar_idx,
                          pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                          pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                          pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id):
     """Reconcile one _numba_commit_trade fill with the labelled-trade state."""
     if abs(prev_units) < 1e-8 and abs(new_units) > 1e-8:
         _labelled_open_position(a, new_units, entry_price_after, bar_idx, pend_sl, pend_tp,
                                 pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
-                                pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl, next_trade_id)
+                                pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open, next_trade_id)
     elif abs(prev_units) > 1e-8 and abs(new_units) < 1e-8:
         _labelled_close_position(a, fill_price, pnl, bar_idx,
                                  pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                                  pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                                  labelled_log, labelled_counter)
     elif abs(prev_units) > 1e-8 and abs(new_units) > 1e-8:
         if (prev_units > 0.0 and new_units < 0.0) or (prev_units < 0.0 and new_units > 0.0):
@@ -164,15 +261,19 @@ def _labelled_track_fill(a, prev_units, new_units, fill_price, entry_price_after
             _labelled_close_position(a, fill_price, pnl, bar_idx,
                                      pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                                      pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                                      labelled_log, labelled_counter)
             _labelled_open_position(a, new_units, entry_price_after, bar_idx, pend_sl, pend_tp,
                                     pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
-                                    pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl, next_trade_id)
+                                    pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open, next_trade_id)
         elif abs(new_units) < abs(prev_units):
             # Scale-down: accumulate the realised PnL of the closed portion.
             pos_partial_pnl[a] += pnl
         elif abs(new_units) > abs(prev_units):
             # Scale-up: entry price is the blended average from the fill.
+            # MAE/MFE deliberately stay anchored to the original entry
+            # price and original units (pos_exc_entry / pos_units_open).
             pos_entry_price[a] = entry_price_after
 
 
@@ -181,6 +282,7 @@ def _labelled_commit_fill(a, price, target_units, positions, cash_arr, leverage,
                           trade_ledger, trade_counter, bar_idx,
                           pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                           pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                           pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id):
     """One _numba_commit_trade fill reconciled with the labelled-trade state."""
     prev_u = positions[a, 0]
@@ -192,6 +294,7 @@ def _labelled_commit_fill(a, price, target_units, positions, cash_arr, leverage,
                          fill_pnl, bar_idx,
                          pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                          pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                          pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id)
     return fill_pnl
 
@@ -201,6 +304,7 @@ def _labelled_liquidate_all(positions, prices, cash_arr, friction_rate,
                             trade_ledger, trade_counter, bar_idx,
                             pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                             pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                             pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id):
     """Mandate liquidation through the tracked fill path (leverage 1.0, as in
     _numba_liquidate_all, which is irrelevant for a pure close)."""
@@ -213,6 +317,7 @@ def _labelled_liquidate_all(positions, prices, cash_arr, friction_rate,
                                       trade_ledger, trade_counter, bar_idx,
                                       pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                                       pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                                       pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id)
 
 
@@ -278,6 +383,11 @@ def _fast_single_strategy_kernel(
     pos_tp = np.zeros(num_assets, dtype=np.float64)
     pos_exit_reason = np.zeros(num_assets, dtype=np.int64)
     pos_partial_pnl = np.zeros(num_assets, dtype=np.float64)
+    # MAE/MFE intrabar excursion state (see header convention).
+    pos_min_price = np.zeros(num_assets, dtype=np.float64)
+    pos_max_price = np.zeros(num_assets, dtype=np.float64)
+    pos_exc_entry = np.zeros(num_assets, dtype=np.float64)
+    pos_units_open = np.zeros(num_assets, dtype=np.float64)
     pend_sl = np.zeros(num_assets, dtype=np.float64)
     pend_tp = np.zeros(num_assets, dtype=np.float64)
     next_trade_id = np.array([1], dtype=np.int64)
@@ -341,6 +451,7 @@ def _fast_single_strategy_kernel(
                             trade_ledger, trade_counter, i,
                             pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                             pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                             pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id
                         )
                         has_pending[a] = False
@@ -374,6 +485,21 @@ def _fast_single_strategy_kernel(
                         acc_low[a] = lp
                     acc_close[a] = cp
 
+                # MAE/MFE: fold this bar's intrabar range into the open
+                # trade's extremes. Runs after the pending-fill step, so
+                # the entry bar counts in full; an exit filled at this
+                # bar's open has already closed the trade, so the exit
+                # bar's range is excluded (only its fill price counts,
+                # folded in at close). Forced closes later in this bar
+                # (auto-flatten / mandate) still see the full bar range.
+                if pos_trade_id[a] != 0:
+                    hp = data_matrix[i, high_col] if high_col != -1 else cp
+                    lp = data_matrix[i, low_col] if low_col != -1 else cp
+                    if not np.isnan(hp) and hp > 0.0 and hp > pos_max_price[a]:
+                        pos_max_price[a] = hp
+                    if not np.isnan(lp) and lp > 0.0 and lp < pos_min_price[a]:
+                        pos_min_price[a] = lp
+
             if is_liquid:
                 inactive_mins[a] = 0
             else:
@@ -389,6 +515,7 @@ def _fast_single_strategy_kernel(
                             trade_ledger, trade_counter, i,
                             pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                             pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                             pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id
                         )
                     has_pending[a] = False
@@ -413,6 +540,7 @@ def _fast_single_strategy_kernel(
                                                 trade_ledger, trade_counter, i,
                                                 pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                                                 pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                                                 pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id)
                         has_pending[:] = False
                         pending_orders[:] = 0.0
@@ -422,6 +550,7 @@ def _fast_single_strategy_kernel(
                                             trade_ledger, trade_counter, i,
                                             pos_trade_id, pos_direction, pos_entry_idx, pos_entry_price,
                                             pos_sl, pos_tp, pos_exit_reason, pos_partial_pnl,
+                             pos_min_price, pos_max_price, pos_exc_entry, pos_units_open,
                                             pend_sl, pend_tp, labelled_log, labelled_counter, next_trade_id)
                     has_pending[:] = False
                     pending_orders[:] = 0.0
@@ -1628,6 +1757,10 @@ class CentralPortfolioEngine:
                 "Label": label_map.get(int(row[9]), "TIME_EXIT"),
                 "Realized_PnL": float(row[10]),
                 "duration": int(row[11]),
+                "MAE_R": float(row[12]),
+                "MFE_R": float(row[13]),
+                "MAE_PnL": float(row[14]),
+                "MFE_PnL": float(row[15]),
             })
         return records
 
@@ -1646,8 +1779,9 @@ class CentralPortfolioEngine:
         trade_ledger = np.zeros((max_trades, 8), dtype=np.float64)
         trade_counter = np.zeros(1, dtype=np.int64)
 
-        # Stage 3 (Step 7): one labelled row per closed trade (12 columns).
-        labelled_log = np.zeros((max_trades, 12), dtype=np.float64)
+        # Stage 3 (Step 7): one labelled row per closed trade (16 columns,
+        # incl. MAE/MFE in R and currency — see header convention).
+        labelled_log = np.zeros((max_trades, 16), dtype=np.float64)
         labelled_counter = np.zeros(1, dtype=np.int64)
 
         _fast_single_strategy_kernel(
@@ -1912,14 +2046,23 @@ class CentralPortfolioEngine:
                 return
             label = rec["exit_reason"] or _fallback_label_py(
                 rec["direction"], float(close_row["Fill_Price"]), rec["stop_loss"], rec["take_profit"])
+            # MAE/MFE window ends at the exit fill price (see header).
+            fill_price = float(close_row["Fill_Price"])
+            min_price = min(rec["min_price"], fill_price)
+            max_price = max(rec["max_price"], fill_price)
+            mae_r, mfe_r, mae_pnl, mfe_pnl = _labelled_excursion_py(
+                rec["direction"], rec["exc_entry"], rec["stop_loss"],
+                rec["units_open"], min_price, max_price)
             self.labelled_trades.append({
                 "Trade_ID": rec["trade_id"], "Strategy_ID": self.single_strategy_id,
                 "Symbol": symbol, "direction": rec["direction"],
                 "Entry_Date": self.timestamps[rec["entry_idx"]], "Entry_Price": rec["entry_price"],
-                "Exit_Date": self.timestamps[bar_idx], "Exit_Price": float(close_row["Fill_Price"]),
+                "Exit_Date": self.timestamps[bar_idx], "Exit_Price": fill_price,
                 "Stop_Loss": rec["stop_loss"], "Take_Profit": rec["take_profit"],
                 "Label": label, "Realized_PnL": rec["partial_pnl"] + float(close_row["Realized_PnL"]),
                 "duration": bar_idx - rec["entry_idx"],
+                "MAE_R": mae_r, "MFE_R": mfe_r,
+                "MAE_PnL": mae_pnl, "MFE_PnL": mfe_pnl,
             })
 
         def _track_fill_py(symbol, price, target_units, date, bar_idx):
@@ -1944,6 +2087,9 @@ class CentralPortfolioEngine:
                     "entry_idx": bar_idx, "entry_price": new_entry,
                     "stop_loss": sl, "take_profit": tp,
                     "exit_reason": None, "partial_pnl": 0.0,
+                    # MAE/MFE tracking from the entry fill (see header).
+                    "min_price": new_entry, "max_price": new_entry,
+                    "exc_entry": new_entry, "units_open": abs(new_units),
                 }
             elif abs(prev_units) > 1e-8 and abs(new_units) < 1e-8:
                 _close_open_trade_py(symbol, close_row, bar_idx)
@@ -1958,12 +2104,17 @@ class CentralPortfolioEngine:
                         "entry_idx": bar_idx, "entry_price": new_entry,
                         "stop_loss": sl, "take_profit": tp,
                         "exit_reason": None, "partial_pnl": 0.0,
+                        # MAE/MFE tracking from the entry fill (see header).
+                        "min_price": new_entry, "max_price": new_entry,
+                        "exc_entry": new_entry, "units_open": abs(new_units),
                     }
                 elif abs(new_units) < abs(prev_units):
                     if symbol in _open_trades and scale_row is not None:
                         _open_trades[symbol]["partial_pnl"] += float(scale_row["Realized_PnL"])
                 elif abs(new_units) > abs(prev_units):
                     if symbol in _open_trades:
+                        # Blended entry for the log; MAE/MFE stay anchored
+                        # to the original entry/units (exc_entry/units_open).
                         _open_trades[symbol]["entry_price"] = new_entry
             return result
 
@@ -2035,6 +2186,20 @@ class CentralPortfolioEngine:
                     resampler.current_close = close_price
                 else:
                     inactive_mins[symbol] += step_mins
+
+                # MAE/MFE: fold this bar's intrabar range into the open
+                # trade's extremes (same window convention as the JIT
+                # kernel — entry bar counts, exit-fill bar excluded).
+                if symbol in _open_trades:
+                    high_col = self.asset_col_indices[a_idx, 1]
+                    low_col = self.asset_col_indices[a_idx, 2]
+                    m1_high = row_vector[high_col] if high_col != -1 else close_price
+                    m1_low = row_vector[low_col] if low_col != -1 else close_price
+                    rec = _open_trades[symbol]
+                    if not np.isnan(m1_high) and m1_high > 0.0:
+                        rec["max_price"] = max(rec["max_price"], float(m1_high))
+                    if not np.isnan(m1_low) and m1_low > 0.0:
+                        rec["min_price"] = min(rec["min_price"], float(m1_low))
 
                 if is_active_trading and not is_frozen and self.single_is_intraday and inactive_mins[symbol] >= 30:
                     curr_pos_u = self.broker.positions.get(symbol, {}).get('units', 0.0)

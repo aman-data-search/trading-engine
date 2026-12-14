@@ -2315,20 +2315,17 @@ def register_baseline(strategy_cls, symbol, params=None, sample_bars=None):
 # ==============================================================================
 Intraday_ORB_30 = Intraday_ORB_30
 
-ACTIVE_STRATEGY = Intraday_Noise_Band_Trend_Momentum
+ACTIVE_STRATEGY = Intraday_ORB_30
 DEFAULT_PARAMS = {
-         'atr_window': 14,
-         'touch_mult': 0.25,
-         'retest_window_bars': 48,
-         'sl_buffer_mult': 0.5,
-         'tp_mult': 2.0,
-         'time_exit_bars': 24,
-         'time_exit_utc': 1375,
-         'entry_cutoff_utc': 1200,
+         'or_start_et': 570,
+         'or_end_et': 600,
+         'entry_start_et': 600,
+         'entry_end_et': 840,
+         'time_exit_et': 930,
          'risk_pct': 0.01,
+         'tp_mult': 1.5,
          'bar_minutes': 5,
          'max_trades_daily': 1,
-         'bars_per_day': 276,
          'point_val': 1.0,
          'lot_step': 0.01,
          'leverage': 10.0

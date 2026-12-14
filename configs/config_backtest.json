@@ -14,29 +14,26 @@
   "_comment": "Pulls historical data prior to start_date to pre-warm rolling indicator buffers (Daily ATR 15 completed trading sessions minimum)."
  },
  "single_strategy_settings": {
-  "strategy_class": "Intraday_Broken_Level_Retest_Failure_Short",
+  "strategy_class": "Intraday_ORB_30",
   "strategy_timeframe": "5m",
   "target_assets": [
-   "BTCUSD"
+   "US100.cash"
   ],
   "strategy_params": {
-   "atr_window": 14,
+   "or_start_et": 570,
+   "or_end_et": 600,
+   "entry_start_et": 600,
+   "entry_end_et": 840,
+   "time_exit_et": 930,
+   "risk_pct": 0.01,
+   "tp_mult": 1.5,
    "bar_minutes": 5,
-   "bars_per_day": 276,
-   "entry_cutoff_utc": 1200,
-   "leverage": 10.0,
-   "lot_step": 0.01,
    "max_trades_daily": 1,
    "point_val": 1.0,
-   "retest_window_bars": 48,
-   "risk_pct": 0.01,
-   "sl_buffer_mult": 0.5,
-   "time_exit_bars": 24,
-   "time_exit_utc": 1375,
-   "touch_mult": 0.25,
-   "tp_mult": 2.0
+   "lot_step": 0.01,
+   "leverage": 10.0
   },
-  "_comment_single_strategy": "Strategy 3 (accepted 2026-12-10): Intraday_Broken_Level_Retest_Failure_Short, V1 (tp_mult 2.0), 5-minute bars, BTCUSD carried from Stage 4 (spec instrument XAUUSD). Full-set backtest 2018-01-01 to 2026-12-03. Frozen spec: ledger/specs/intraday-broken-level-retest-failure-short_baseline.md (baseline tp_mult 1.5; V1 tp_mult 2.0 is the accepted configuration)."
+  "_comment_single_strategy": "Strategy 1: Intraday_ORB_30 (ORB-30), long only, 5-minute bars, US100.cash. Opening range 09:30-10:00 ET, entry on first 5m close above OR_High 10:00-14:00 ET, SL at OR_Low, TP OR_High + 1.5x OR_Width, time exit 15:30 ET, risk 1% equity, max 1 trade/day. Set 2026-12-14 on Aman's order for local main.py backtest (full 2018-01-01 to 2026-12-03). Frozen spec: ledger/specs/intraday-opening-range-imbalance-drift-orb-30_baseline.md. Previous single-strategy config was retest failure V1 BTCUSD (backup config_backtest.json-2026-12-14-orb30 in Muse workspace)."
  },
  "portfolio_strategy_settings": {
   "rebalancing_frequency": "NONE",
