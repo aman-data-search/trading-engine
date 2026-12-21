@@ -21,7 +21,7 @@
                 "volume_min": 0.01,
                 "volume_max": 50.0,
                 "volume_step": 0.01,
-                "contract_size": 100000.0
+                "contract_size": 1.0
             }
         },
         "USDJPY": {
@@ -33,7 +33,7 @@
                 "volume_min": 0.01,
                 "volume_max": 50.0,
                 "volume_step": 0.01,
-                "contract_size": 100000.0
+                "contract_size": 1.0
             }
         },
         "XAUUSD": {
@@ -45,7 +45,7 @@
                 "volume_min": 0.01,
                 "volume_max": 100.0,
                 "volume_step": 0.01,
-                "contract_size": 100.0
+                "contract_size": 1.0
             }
         },
         "USOIL.cash": {
@@ -57,7 +57,7 @@
                 "volume_min": 0.01,
                 "volume_max": 1000.0,
                 "volume_step": 0.01,
-                "contract_size": 100.0
+                "contract_size": 1.0
             }
         },
         "US100.cash": {
