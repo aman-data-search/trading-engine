@@ -14,26 +14,32 @@
   "_comment": "Pulls historical data prior to start_date to pre-warm rolling indicator buffers (Daily ATR 15 completed trading sessions minimum)."
  },
  "single_strategy_settings": {
-  "strategy_class": "Intraday_ORB_30",
+  "strategy_class": "Intraday_Buyback_Bid_Reclaim_Long",
   "strategy_timeframe": "5m",
   "target_assets": [
-   "US100.cash"
+   "USOIL.cash"
   ],
   "strategy_params": {
-   "or_start_et": 570,
-   "or_end_et": 600,
-   "entry_start_et": 600,
-   "entry_end_et": 840,
-   "time_exit_et": 930,
+   "mechanism": 4,
+   "atr_window": 14,
+   "stretch_mult": 0.005,
+   "aux_mult": 0.0,
+   "sl_mult": 2.0,
+   "tp_mult": 3.75,
+   "time_exit_bars": 59,
+   "entry_mode": 0,
    "risk_pct": 0.01,
-   "tp_mult": 1.5,
    "bar_minutes": 5,
    "max_trades_daily": 1,
+   "entry_start_et": 660,
+   "entry_end_et": 660,
+   "leverage": 10.0,
+   "time_exit_et": 955,
+   "bars_per_day": 264,
    "point_val": 1.0,
-   "lot_step": 0.01,
-   "leverage": 10.0
+   "lot_step": 0.01
   },
-  "_comment_single_strategy": "Strategy 1: Intraday_ORB_30 (ORB-30), long only, 5-minute bars, US100.cash. Opening range 09:30-10:00 ET, entry on first 5m close above OR_High 10:00-14:00 ET, SL at OR_Low, TP OR_High + 1.5x OR_Width, time exit 15:30 ET, risk 1% equity, max 1 trade/day. Set 2026-12-14 on Aman's order for local main.py backtest (full 2018-01-01 to 2026-12-03). Frozen spec: ledger/specs/intraday-opening-range-imbalance-drift-orb-30_baseline.md. Previous single-strategy config was retest failure V1 BTCUSD (backup config_backtest.json-2026-12-14-orb30 in Muse workspace)."
+  "_comment_single_strategy": "Strategy 4: Intraday_Buyback_Bid_Reclaim_Long (buyback-bid reclaim), long only, 5-minute bars, USOIL.cash. Entry check 11:00 ET: prior session down >=0.5% and close back above prior close. SL 2xATR(14), TP 3.75xATR(14) (V1, RR 1.875), time exit 59 bars / flatten 15:55 ET, risk 1% equity, max 1 trade/day, point_val 1.0, leverage 10. Accepted 2026-12-22 as 4th Master Ledger family. Sandbox PF 1.183 (n=105), validation PF 1.002 (n=205), holdout PF 1.248 (n=139). Spec instrument US100.cash; carried/validated on USOIL.cash (off-home transfer). Frozen spec: ledger/specs/intraday-buyback-bid-reclaim-long_baseline.md. Single-config convention (Aman 2026-12-22): this IS config_backtest.json; run main.py then run_analysis.py directly."
  },
  "portfolio_strategy_settings": {
   "rebalancing_frequency": "NONE",

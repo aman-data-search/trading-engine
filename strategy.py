@@ -2582,18 +2582,24 @@ def register_baseline(strategy_cls, symbol, params=None, sample_bars=None):
 # ==============================================================================
 Intraday_ORB_30 = Intraday_ORB_30
 
-ACTIVE_STRATEGY = Intraday_ORB_30
+ACTIVE_STRATEGY = Intraday_Buyback_Bid_Reclaim_Long
 DEFAULT_PARAMS = {
-         'or_start_et': 570,
-         'or_end_et': 600,
-         'entry_start_et': 600,
-         'entry_end_et': 840,
-         'time_exit_et': 930,
+         'mechanism': 4,
+         'atr_window': 14,
+         'stretch_mult': 0.005,
+         'aux_mult': 0.0,
+         'sl_mult': 2.0,
+         'tp_mult': 3.75,
+         'time_exit_bars': 59,
+         'entry_mode': 0,
          'risk_pct': 0.01,
-         'tp_mult': 1.5,
          'bar_minutes': 5,
          'max_trades_daily': 1,
+         'entry_start_et': 660,
+         'entry_end_et': 660,
+         'leverage': 10.0,
+         'time_exit_et': 955,
+         'bars_per_day': 264,
          'point_val': 1.0,
-         'lot_step': 0.01,
-         'leverage': 10.0
+         'lot_step': 0.01
      }
