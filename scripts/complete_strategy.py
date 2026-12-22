@@ -53,10 +53,10 @@ import master_ledger
 # --------------------------------------------------------------------------
 # EDIT FOR YOUR STRATEGY (see the instructions in the docstring above)
 # --------------------------------------------------------------------------
-STRATEGY_ID = "intraday-broken-level-retest-failure-short"
-RUN_DIR = "runs/intraday-broken-level-retest-failure-short"
-SPEC_SRC = "runs/intraday-broken-level-retest-failure-short/specs/intraday-broken-level-retest-failure-short_baseline.md"
-COMPLETED_DATE = "2026-12-10"
+STRATEGY_ID = "intraday-buyback-bid-reclaim-long"
+RUN_DIR = "runs/intraday-buyback-bid-reclaim-long"
+SPEC_SRC = "runs/intraday-buyback-bid-reclaim-long/specs/intraday-buyback-bid-reclaim-long_baseline.md"
+COMPLETED_DATE = "2026-12-22"
 # --------------------------------------------------------------------------
 
 

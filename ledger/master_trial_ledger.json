@@ -144,6 +144,54 @@
       "status": "passed",
       "strategy_id": "intraday-opening-range-imbalance-drift-orb-30",
       "trial_count": 0
+    },
+    "momentum-corporate-buyback-bid-absorption-reclai-4ac24755": {
+      "completed": "2026-12-22",
+      "died_at_stage": null,
+      "family_id": "momentum-corporate-buyback-bid-absorption-reclai-4ac24755",
+      "holdout_used": true,
+      "instruments": [
+        "BTCUSD",
+        "EURUSD",
+        "US100.cash",
+        "USDJPY",
+        "USOIL.cash",
+        "XAUUSD"
+      ],
+      "mechanism": "momentum, corporate buyback-bid absorption reclaim. us corporates are the largest structural buyer of us equities; buyback desks execute vwap-style through the session, step in more aggressively after down days (price support motive, 10b-18 safe harbour), and keep bidding while the price is below their reference levels. after a down day, a morning reclaim back above the prior close is the observable footprint of that bid absorbing supply: sellers who pressed the down day are now wrong-footed, shorts cover into the reclaim, and the buyback bid remains underneath into the close. family boundary: not rsi momentum regime pullback (no oscillator; the trigger is the prior-close reclaim after a down day, a flow-absorption level); not prior-day level bounce (that fades into the level; this enters only after the level is reclaimed upward, with the move); not broken-level retest failure (long reclaim of prior close, not short retest rejection of broken support). source vs target: source is us single-stock repurchase programmes; target us100.cash cfd 5-minute bars, where mega-cap buybacks dominate index flow. what differs: session (cfd 23/5 vs rth), costs (1 bp round trip), microstructure (no repurchase disclosure in ohlc \u2014 down-day-plus-reclaim is a proxy that also captures generic dip-buying, which is the main weakness; buyback blackout windows around earnings are not modelled).",
+      "spec_file": "ledger/specs/intraday-buyback-bid-reclaim-long_baseline.md",
+      "stages": {
+        "1": {
+          "note": "Registered as baseline version; trial count 0.",
+          "outcome": "registered"
+        },
+        "4": {
+          "note": "Stage 4: chosen USOIL.cash mode 0 edge_R=0.027214778336016397 n=105; diag={\"US100.cash\": {\"n\": 77, \"edge_R\": -0.10063195805223711, \"mean_mfe_R\": 1.2636548802938834, \"mean_mae_R\": 1.4438301958333848, \"frac_mfe_tp\": 0.37662337662337664, \"entries\": 77}, \"BTCUSD\": {\"n\": 123, \"edge_R\": -0.059401169640865135, \"mean_mfe_R\": 2.6906731624607505, \"mean_mae_R\": 2.7046744387962205, \"frac_mfe_tp\": 0.5528455284552846, \"entries\": 123}, \"XAUUSD\": {\"n\": 66, \"edge_R\": -0.15698919448970677, \"mean_mfe_R\": 1.331291928931169, \"mean_mae_R\": 1.1680421347722736, \"frac_mfe_tp\": 0.3181818181818182, \"entries\": 66}, \"USOIL.cash\": {\"n\": 105, \"edge_R\": 0.027214778336016397, \"mean_mfe_R\": 1.3387268248326778, \"mean_mae_R\": 1.321759088259602, \"frac_mfe_tp\": 0.3619047619047619, \"entries\": 105}}; iterations={}; froze 3 variations [{\"parameter\": \"tp_mult\", \"from\": 3.0, \"to\": 3.75, \"reason\": \"Stage4 frac MFE>=TP_R=0.3619047619047619 mean_mfe_R=1.3387268248326778\"}, {\"parameter\": \"sl_mult\", \"from\": 2.0, \"to\": 2.5, \"reason\": \"Stage4 mean_mae_R=1.321759088259602\"}, {\"parameter\": \"stretch_mult\", \"from\": 0.005, \"to\": 0.00375, \"reason\": \"Stage4 edge_R=0.027214778336016397 n=105; weaker trigger tests mechanism breadth\"}]. Nothing killed.",
+          "outcome": "passed"
+        },
+        "5": {
+          "expectancy": 0.9891550653088932,
+          "n_trades": 205,
+          "note": "Stage 5 on USOIL.cash mode 0: {\"baseline\": {\"n_trades\": 205, \"win_rate\": 0.44878048780487806, \"expectancy\": -3.951879986314775, \"expectancy_R\": 0.003768713119208523, \"profit_factor\": 0.9937125904360595, \"profit_factor_unbounded\": false, \"total_pnl\": -810.1353971945289, \"max_drawdown\": -17789.225020011632, \"label_counts\": {\"SL\": 88, \"TP\": 61, \"TIME_EXIT\": 56}}, \"V1\": {\"n_trades\": 205, \"win_rate\": 0.43902439024390244, \"expectancy\": 0.9891550653088932, \"expectancy_R\": 0.008727654297257, \"profit_factor\": 1.0015418279476656, \"profit_factor_unbounded\": false, \"total_pnl\": 202.7767883883231, \"max_drawdown\": -18053.708136385518, \"label_counts\": {\"SL\": 88, \"TP\": 44, \"TIME_EXIT\": 73}}}; passed=V1; trials=1; sandbox PF=1.1832206212017065 n=105; recall={\"total_opportunities\": 50, \"caught\": 50, \"recall\": 1.0}. Holdout locked, not run.",
+          "outcome": "passed",
+          "profit_factor": 1.0015418279476656,
+          "recall": 1.0,
+          "total_pnl": 202.7767883883231
+        },
+        "6": {
+          "comparison": "holdout held up against validation",
+          "expectancy": 185.13889113825584,
+          "n_trades": 139,
+          "note": "Stage 6 (V1 tp_mult 3.75 USOIL.cash mechanism 4 RR 1.875 (spec US100.cash, off-home), joint holdout ordered by Aman 2026-12-22 15:55 PKT): holdout n=139 win=0.4892 exp_R=0.1773 PF=1.2484 pnl=25734.31 dd=-14966.67 labels={'SL': 63, 'TP': 40, 'TIME_EXIT': 36} recall=1.0; validation n=205 exp_R=0.0087 PF=1.0015; sandbox n=105 exp_R=0.1201 PF=1.1832. Trials unchanged (1). Holdout SPENT. Aman decides; nothing archived.",
+          "outcome": "held_up",
+          "profit_factor": 1.2484251684908085,
+          "recall": null,
+          "total_pnl": 25734.30586821756
+        }
+      },
+      "status": "passed",
+      "strategy_id": "intraday-buyback-bid-reclaim-long",
+      "trial_count": 1
     }
   },
   "version": 1

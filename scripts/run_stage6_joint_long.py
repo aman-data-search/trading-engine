@@ -22,11 +22,15 @@ import data_split, holdout, strategy, trial_ledger, validation
 from data_handler import SplitAwareDataLoader
 from labeled_trade_log import write_labeled_trade_log
 
-STRATEGY_SHA256 = "a3272b4f4e58f159ffe30b08c792e6d5a737bc80e049197c0acdb6369a0a2c84"
-ORDER_NOTE = "joint holdout ordered by Aman 2026-12-21 15:37 PKT"
+STRATEGY_SHA256 = "50360ad928cd2f85fac781860b6f75756787ce61fdbc2f7c6807b4271dda684a"
+ORDER_NOTE = "joint holdout ordered by Aman 2026-12-22 15:55 PKT"
 JOBS = [
- dict(slug="intraday-btc-short-squeeze-covering-long", class_name="Intraday_BTC_Short_Squeeze_Covering_Long", symbol="USOIL.cash", config_desc="baseline USOIL.cash mechanism 2 RR 1.5 (spec BTCUSD, transfer); dollars ~100x understated point_val"),
- dict(slug="intraday-ny-lunch-range-breakout-long", class_name="Intraday_NY_Lunch_Range_Breakout_Long", symbol="BTCUSD", config_desc="baseline BTCUSD mechanism 3 RR 1.5 (spec US100.cash, transfer)"),
+ dict(slug="intraday-pre-holiday-drift-long", class_name="Intraday_Pre_Holiday_Drift_Long", symbol="XAUUSD", config_desc="baseline XAUUSD mechanism 2 RR 1.5 (spec US100.cash, off-home)"),
+ dict(slug="intraday-index-rebalance-forced-buying-long", class_name="Intraday_Index_Rebalance_Forced_Buying_Long", symbol="XAUUSD", config_desc="V1 tp_mult 3.75 XAUUSD mechanism 3 RR 1.875 (spec US100.cash, off-home)"),
+ dict(slug="intraday-buyback-bid-reclaim-long", class_name="Intraday_Buyback_Bid_Reclaim_Long", symbol="USOIL.cash", config_desc="V1 tp_mult 3.75 USOIL.cash mechanism 4 RR 1.875 (spec US100.cash, off-home)"),
+ dict(slug="intraday-festival-season-gold-demand-long", class_name="Intraday_Festival_Season_Gold_Demand_Long", symbol="US100.cash", config_desc="baseline US100.cash mechanism 7 RR 1.5 (home XAUUSD, off-home)"),
+ dict(slug="intraday-gold-etf-creation-flow-long", class_name="Intraday_Gold_Etf_Creation_Flow_Long", symbol="BTCUSD", config_desc="baseline BTCUSD mechanism 9 RR 1.5 (home XAUUSD, off-home)"),
+ dict(slug="intraday-btc-basis-arbitrage-spot-buying-long", class_name="Intraday_Btc_Basis_Arbitrage_Spot_Buying_Long", symbol="XAUUSD", config_desc="baseline XAUUSD mechanism 10 RR 1.5 (home BTCUSD, off-home)"),
 ]
 # --------------------------------------------------------------------------
 _captured = {}
@@ -51,6 +55,32 @@ def resample_5m(m1):
     return bars
 
 
+def _weekday(y, m, d):
+    if m < 3: m += 12; y -= 1
+    k, j = y % 100, y // 100
+    return (d + (13 * (m + 1)) // 5 + k + k // 4 + j // 4 + 5 * j) % 7
+
+def _is_holiday(y, m, d):
+    wd = _weekday(y, m, d)
+    if (m, d) in [(1,1),(7,4),(12,25)]: return True
+    if m == 1 and wd == 2 and 15 <= d <= 21: return True
+    if m == 2 and wd == 2 and 15 <= d <= 21: return True
+    if m == 5 and wd == 2 and d >= 25: return True
+    if m == 6 and d == 19 and y >= 2022: return True
+    if m == 9 and wd == 2 and d <= 7: return True
+    if m == 11 and wd == 5 and 22 <= d <= 28: return True
+    a=y%19; b=y//100; c=y%100; dd=b//4; e=b%4; f=(b+8)//25; g=(b-f+1)//3
+    h=(19*a+b-dd-g+15)%30; i=c//4; kk=c%4; l=(32+2*e+2*i-h-kk)%7
+    mm=(a+11*h+22*l)//451; em=(h+l-7*mm+114)//31; ed=((h+l-7*mm+114)%31)+1
+    gm, gd = em, ed-2
+    if gd <= 0: gm, gd = 3, 31+gd
+    return (m, d) == (gm, gd)
+
+def _is_pre_holiday(y, m, d):
+    import datetime as dt
+    t = dt.date(y, m, d) + dt.timedelta(days=1)
+    return _is_holiday(t.year, t.month, t.day)
+
 class Mirror:
     def __init__(self, bars):
         self.ts = pd.DatetimeIndex(bars["timestamp"])
@@ -65,49 +95,84 @@ class Mirror:
 
     def signal(self, p):
         n = len(self.c); mech = int(p["mechanism"]); mode = int(p["entry_mode"])
-        minute, c, atr = self.minute, self.c, self.atr
+        bpd = int(p["bars_per_day"]); c = self.c; minute = self.minute
         sig = np.zeros(n, dtype=bool)
         if mech == 1:
-            target = 660 if mode == 1 else (480 if mode == 2 else int(p["entry_start_et"]))
-            sig = (minute == target) & np.isin(self.day_id, list(FOMC_DAYS))
+            thr = 0.005 if mode == 1 else float(p["stretch_mult"])
+            ret = np.full(n, np.nan); ret[bpd:] = c[bpd:] / c[:-bpd] - 1.0
+            above = np.zeros(n, dtype=bool); above[6:] = c[6:] > c[:-6]
+            if mode == 2:
+                sig = (minute == int(p["entry_start_et"])) & (ret >= thr) & above
+            else:
+                sig = (minute >= p["entry_start_et"]) & (minute <= p["entry_end_et"]) & (ret >= thr) & above
         elif mech == 2:
-            bpd = int(p["bars_per_day"]); back = 3 * bpd
-            thr = 0.015 if mode == 1 else float(p["stretch_mult"])
-            imp = 0.025 if mode == 2 else float(p["aux_mult"])
-            prior_high = pd.Series(self.h).rolling(24).max().shift(1).to_numpy()
-            sig = ((minute >= p["entry_start_et"]) & (minute <= p["entry_end_et"])
-                   & (c / np.roll(c, back) - 1.0 < -thr)
-                   & (c / np.roll(c, 6) - 1.0 > imp) & (c > prior_high))
-            sig[:back + 26] = False
-        elif mech == 3:
-            # lunch high/low per ET day from bars evaluated 11:35..13:30
-            df = pd.DataFrame({"day": self.day_id, "minute": minute, "h": self.h, "l": self.l})
-            lunch = df[(df.minute > 690) & (df.minute <= 810)].groupby("day").agg(lh=("h", "max"), ll=("l", "min"))
-            lh = df["day"].map(lunch["lh"]).to_numpy(); ll = df["day"].map(lunch["ll"]).to_numpy()
-            buf = float(p["aux_mult"]) * atr if mode == 2 else 0.0
-            sig = (minute >= p["entry_start_et"]) & (minute <= p["entry_end_et"]) & (c > lh + buf)
-            if mode != 1:
-                sig &= (lh - ll) <= float(p["stretch_mult"]) * atr
-            sig = np.nan_to_num(sig, nan=False)
-        elif mech == 4:
-            target = 630 if mode == 2 else int(p["entry_start_et"])
-            sig = (self.day_id % 100 <= 3) & (minute == target)
+            target = 780 if mode == 2 else int(p["entry_start_et"])
+            pre = np.array([_is_pre_holiday(int(d)//10000, (int(d)//100)%100, int(d)%100)
+                            for d in self.day_id])
+            sig = (minute == target) & pre
             if mode == 1:
-                bpd = int(p["bars_per_day"])
-                sig &= c > np.roll(c, bpd); sig[:bpd + 1] = False
+                above = np.zeros(n, dtype=bool); above[bpd:] = c[bpd:] > c[:-bpd]
+                sig &= above
+        elif mech == 3:
+            target = 900 if mode == 2 else int(p["entry_start_et"])
+            reb = np.array([(int(d)//100)%100 in (3,6,9,12) and 15 <= int(d)%100 <= 21
+                            and _weekday(int(d)//10000,(int(d)//100)%100,int(d)%100) == 6
+                            for d in self.day_id])
+            sig = (minute == target) & reb
+            if mode != 1:
+                back = (target - 570) // 5
+                above = np.zeros(n, dtype=bool); above[back:] = c[back:] > c[:-back]
+                sig &= above
+        elif mech == 4:
+            target = 780 if mode == 2 else int(p["entry_start_et"])
+            thr = 0.0025 if mode == 1 else float(p["stretch_mult"])
+            back = bpd - (955 - target) // 5
+            pc = np.full(n, np.nan); pc[back:] = c[:-back] if back else c
+            pp = np.full(n, np.nan); pp[back+bpd:] = c[:-(back+bpd)]
+            sig = (minute == target) & (pc / pp - 1.0 <= -thr) & (c > pc)
         elif mech == 5:
-            target = 900 if mode == 1 else int(p["entry_start_et"])
-            df = pd.DataFrame({"day": self.day_id, "minute": minute, "o": self.o, "h": self.h})
-            sess = df[df.minute >= 570]
-            first_open = sess.groupby("day")["o"].first()
-            # day high up to current bar: cumulative max within day from 09:30
-            df["dh"] = df.where(df.minute >= 570).groupby("day")["h"].cummax()
-            do = df["day"].map(first_open).to_numpy(); dh = df["dh"].to_numpy()
-            thr = 1.5 if mode == 2 else float(p["stretch_mult"])
-            sig = (minute == target) & (c - do >= thr * atr) & (dh - c <= float(p["aux_mult"]) * atr)
-            sig = np.nan_to_num(sig, nan=False)
-        sig[:30] = False
-        return sig
+            target = 510 if mode == 2 else int(p["entry_start_et"])
+            thr = 0.0015 if mode == 1 else float(p["stretch_mult"])
+            ret = np.full(n, np.nan); ret[bpd:] = c[bpd:] / c[:-bpd] - 1.0
+            hr = np.full(n, np.nan); hr[12:] = c[12:] / c[:-12] - 1.0
+            sig = (minute == target) & (ret <= -thr) & (hr >= float(p["aux_mult"]))
+        elif mech == 6:
+            target = 780 if mode == 2 else int(p["entry_start_et"])
+            mo = (self.day_id // 100) % 100; dom = self.day_id % 100
+            season = ((mo == 2) & (dom >= 15)) | (mo == 3) | (mo == 4) | ((mo == 5) & (dom <= 15))
+            sig = (minute == target) & season
+            if mode != 1:
+                back = (target - 570) // 5
+                up = np.zeros(n, dtype=bool); up[back:] = c[back:] / c[:-back] - 1.0 >= float(p["stretch_mult"])
+                sig &= up
+        elif mech == 7:
+            target = 510 if mode == 2 else int(p["entry_start_et"])
+            mo = (self.day_id // 100) % 100
+            sig = (minute == target) & ((mo == 10) | (mo == 11))
+            if mode != 1:
+                up = np.zeros(n, dtype=bool); up[12:] = c[12:] / c[:-12] - 1.0 >= float(p["stretch_mult"])
+                sig &= up
+        elif mech == 8:
+            mo = (self.day_id // 100) % 100; dom = self.day_id % 100
+            last_dom = 15 if mode == 2 else 8
+            sig = (minute == int(p["entry_start_et"])) & (mo == 1) & (dom >= 2) & (dom <= last_dom)
+            if mode != 1:
+                back = (int(p["entry_start_et"]) - 570) // 5
+                up = np.zeros(n, dtype=bool); up[back:] = c[back:] / c[:-back] - 1.0 >= float(p["stretch_mult"])
+                sig &= up
+        elif mech == 9:
+            target = 780 if mode == 2 else int(p["entry_start_et"])
+            thr = 0.0015 if mode == 1 else float(p["stretch_mult"])
+            back = (target - 570) // 5
+            up = np.zeros(n, dtype=bool); up[back:] = c[back:] / c[:-back] - 1.0 >= thr
+            sig = (minute == target) & up
+        elif mech == 10:
+            target = 600 if mode == 2 else int(p["entry_start_et"])
+            thr = 0.004 if mode == 1 else float(p["stretch_mult"])
+            up = np.zeros(n, dtype=bool); up[48:] = c[48:] / c[:-48] - 1.0 >= thr
+            sig = (minute == target) & up
+        sig[:2 * bpd + 30] = False
+        return np.nan_to_num(sig, nan=False)
 
     def run(self, p):
         sig = self.signal(p); entries = []; trades = []
@@ -118,10 +183,9 @@ class Mirror:
             if cur_day is None or day != cur_day:
                 if state == 1:
                     trades.append(self._trade(entry_idx, i, "TIME_EXIT", risk))
-                    state = 0
                 cur_day = day; trades_today = 0
                 if state == 2: state = 0
-            if i < 30: continue
+                if state == 1: state = 0
             if state == 1:
                 held = i - entry_idx + 1; label = None
                 if self.minute[i] >= int(p["time_exit_et"]) or held > int(p["time_exit_bars"]):
@@ -137,21 +201,38 @@ class Mirror:
                 if risk <= 0: continue
                 entry_idx = i; sl = self.c[i] - risk
                 tp = self.c[i] + float(p["tp_mult"]) * self.atr[i]
-                trades_today += 1; state = 1
-                entries.append(i)
+                trades_today += 1; state = 1; entries.append(i)
         return entries, trades, sig
 
     def _trade(self, ei, xi, label, risk):
         r = (self.c[xi] - self.c[ei]) / risk - 0.0001 * self.c[ei] / risk
         return dict(entry_index=int(ei), exit_index=int(xi), label=label, r_net=float(r))
 
-def mirror_stats(mirror, p):
-    entries, trades, sig = mirror.run(p)
-    rs = [t["r_net"] for t in trades]
-    wins = sum(r for r in rs if r > 0); losses = -sum(r for r in rs if r < 0)
-    return dict(n=len(trades), exp_R=float(np.mean(rs)) if rs else None,
-                pf_R=float(wins / losses) if losses > 0 else None,
-                entries=len(entries)), entries, trades
+def diagnostics(mirror, p):
+    """Entry isolation edge + MFE/MAE on capped signal entries."""
+    sig = mirror.signal(p); horizon = int(p["time_exit_bars"])
+    seen = set(); idx = []
+    for i in np.where(sig)[0]:
+        d = int(mirror.day_id[i])
+        if d in seen: continue
+        seen.add(d); idx.append(int(i))
+    rs, mfes, maes = [], [], []
+    for i in idx:
+        risk = float(p["sl_mult"]) * mirror.atr[i]
+        if risk <= 0 or i + horizon >= len(mirror.c): continue
+        end = i + horizon
+        rs.append((mirror.c[end] - mirror.c[i]) / risk - 0.0001 * mirror.c[i] / risk)
+        seg = mirror.c[i + 1:end + 1]
+        mfes.append((seg.max() - mirror.c[i]) / risk)
+        maes.append((mirror.c[i] - seg.min()) / risk)
+    if not rs:
+        return dict(n=0, edge_R=None, mean_mfe_R=None, mean_mae_R=None,
+                    frac_mfe_tp=None, entries=len(idx))
+    tp_r = float(p["tp_mult"]) / float(p["sl_mult"])
+    return dict(n=len(rs), edge_R=float(np.mean(rs)),
+                mean_mfe_R=float(np.mean(mfes)), mean_mae_R=float(np.mean(maes)),
+                frac_mfe_tp=float(np.mean([x >= tp_r for x in mfes])),
+                entries=len(idx))
 
 def recall_stats(mirror, p, entries):
     sig = mirror.signal(p); horizon = int(p["time_exit_bars"])
@@ -183,7 +264,7 @@ def main():
                    params=summary["passing_params"],
                    manifest_path=os.path.join(run_dir,"state","split_manifest.json"),
                    ledger_path=os.path.join(run_dir,"state","trial_ledger.json"))
-        assert summary["chosen"] == job["symbol"] and summary["passed"] == "baseline"
+        assert summary["chosen"] == job["symbol"] and summary["passed"] in ("baseline","V1")
         man = data_split.read_manifest(job["manifest_path"])
         assert man["holdout_state"] == "locked", (job["slug"], man["holdout_state"])
         prepared.append(job)
@@ -197,7 +278,7 @@ def main():
         cls = getattr(strategy, job["class_name"])
         trades = validation.run_engine_backtest(cls, copy.deepcopy(job["params"]), job["symbol"], val, timeframe="5m", starting_balance=100000.0, friction_bps=0.5, leverage=10.0)
         m = validation.compute_metrics(trades)
-        e = job["summary"]["baseline_metrics"]
+        e = job["summary"]["validation_results"][job["summary"]["passed"]]
         ok = (m["n_trades"]==e["n_trades"] and m["label_counts"]==e["label_counts"]
               and abs(m["win_rate"]-e["win_rate"])<1e-12
               and abs(m["expectancy"]-e["expectancy"])<1e-6
@@ -213,7 +294,7 @@ def main():
         cls = getattr(strategy, job["class_name"])
         ledger = trial_ledger.load_ledger(job["ledger_path"])
         trials = trial_ledger.get_trial_count(ledger, strategy_id=job["slug"])
-        adapted = {"baseline": dict(job["summary"]["baseline_metrics"],
+        adapted = {"baseline": dict(job["summary"]["validation_results"][job["summary"]["passed"]],
                    recall=job["summary"].get("validation_recall",{}).get("recall"))}
         def backtest_fn(strategy_cls, params, symbol, bars_df, timeframe):
             _captured["m1"] = bars_df.copy()
@@ -229,7 +310,7 @@ def main():
             logs_dir=None, file_prefix=None)
         loader.close()
         logs_dir = os.path.join(job["run_dir"], "stage6"); os.makedirs(logs_dir, exist_ok=True)
-        write_labeled_trade_log(_captured["raw"], "HOLDOUT_baseline", logs_dir=logs_dir)
+        write_labeled_trade_log(_captured["raw"], "HOLDOUT_" + job["summary"]["passed"], logs_dir=logs_dir)
         # Holdout recall: mirror on resampled holdout M1, same definition.
         m1 = _captured["m1"].copy()
         m1["timestamp"] = pd.to_datetime(m1["timestamp"], utc=True).dt.tz_localize(None)
@@ -237,16 +318,16 @@ def main():
         mir = Mirror(bars5); entries, _, _ = mir.run(job["params"])
         rec = recall_stats(mir, job["params"], entries)
         report["config_desc"] = job["config_desc"]; report["order"] = ORDER_NOTE
-        report["sandbox_metrics"] = job["summary"]["sandbox_metrics"]
-        report["validation_metrics"] = job["summary"]["baseline_metrics"]
+        report["sandbox_metrics"] = job["summary"].get("sandbox_passing_metrics") or job["summary"]["sandbox_metrics"]
+        report["validation_metrics"] = job["summary"]["validation_results"][job["summary"]["passed"]]
         report["validation_recall"] = job["summary"].get("validation_recall")
         report["holdout_recall"] = rec; report["holdout_mirror_entries"] = len(entries)
         report["per_year"] = per_year(report["result"]["labelled_trades"])
         holdout.write_report(report, os.path.join(logs_dir, "holdout_report.json"))
-        r = report["result"]; e = job["summary"]["baseline_metrics"]; s = job["summary"]["sandbox_metrics"]
+        r = report["result"]; e = job["summary"]["validation_results"][job["summary"]["passed"]]; s = job["summary"].get("sandbox_passing_metrics") or job["summary"]["sandbox_metrics"]
         trial_ledger.add_stage_entry(ledger, job["slug"], 6,
             "Stage 6 (%s, %s): holdout n=%d win=%.4f exp_R=%.4f PF=%.4f pnl=%.2f dd=%.2f labels=%s recall=%s; validation n=%d exp_R=%.4f PF=%.4f; sandbox n=%d exp_R=%.4f PF=%.4f. Trials unchanged (%d). Holdout SPENT. Aman decides; nothing archived."
-            % (job["config_desc"], ORDER_NOTE, r["n_trades"], r["win_rate"] or 0, r["expectancy_R"] or 0, r["profit_factor"] or 0, r["total_pnl"], r["max_drawdown"], r["label_counts"], rec["recall"], e["n_trades"], e["expectancy_R"], e["profit_factor"], s["n_trades"], s["expectancy_R"], s["profit_factor"], trials))
+            % (job["config_desc"], ORDER_NOTE, r["n_trades"], r["win_rate"] or 0, r["expectancy_R"] or 0, r["profit_factor"] if r["profit_factor"] is not None else float("nan"), r["total_pnl"], r["max_drawdown"], r["label_counts"], rec["recall"], e["n_trades"], e["expectancy_R"], e["profit_factor"], s["n_trades"], s["expectancy_R"], s["profit_factor"] if s["profit_factor"] is not None else float("nan"), trials))
         trial_ledger.save_ledger(ledger, job["ledger_path"])
         man = data_split.read_manifest(job["manifest_path"]); assert man["holdout_state"]=="used"
         print("[STAGE6] DONE", job["slug"], json.dumps({k:r[k] for k in ("n_trades","win_rate","expectancy","expectancy_R","profit_factor","total_pnl","max_drawdown","label_counts")}), "recall", json.dumps(rec), "per_year", json.dumps(report["per_year"]), flush=True)

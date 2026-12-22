@@ -2031,12 +2031,274 @@ def resolve_strategy_intraday_flag(strategy_target: Any) -> bool:
 
     return bool(getattr(strat_cls, 'is_intraday_strategy', False))
 
-
 # ==============================================================================
-# CENTRAL JIT STRATEGY DISPATCHER
+# STRATEGY 4 — INTRADAY BUYBACK-BID RECLAIM LONG (accepted 2026-12-22)
+# Mechanism: corporate buyback-bid absorption reclaim. After a down prior
+# session (>= 0.5%), a late-morning (11:00 ET) reclaim back above the prior
+# close is the footprint of the buyback bid absorbing supply; long into the
+# close. Spec instrument US100.cash; validated/carried on USOIL.cash
+# (off-home transfer, recorded in the frozen spec). V1: tp_mult 3.75,
+# RR 1.875. Sandbox PF 1.183 (n=105), validation PF 1.002 (n=205),
+# holdout PF 1.248 (n=139, held up, spent). Frozen spec:
+# ledger/specs/intraday-buyback-bid-reclaim-long_baseline.md
+# Param vector: [0] mechanism [1] atr_window [2] stretch_mult [3] aux_mult
+# [4] sl_mult [5] tp_mult [6] time_exit_bars [7] entry_mode [8] risk_pct
+# [9] bar_minutes [10] max_trades_daily [11] entry_start_et [12] entry_end_et
+# [13] leverage [14] time_exit_et [15] bars_per_day [16] point_val [17] lot_step
 # ==============================================================================
 
-# Module-level static pointers for direct JIT execution
+@njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+def _buyback_bid_signal(ohlc_window: np.ndarray, minute_et: int,
+                        curr_day_id: int, params: np.ndarray) -> bool:
+    stretch = params[2]
+    mode = int(params[7])
+    entry_start = int(params[11])
+    bpd = int(params[15])
+    n = ohlc_window.shape[0]
+    if n < 2 * bpd + 30:
+        return False
+    c = ohlc_window[n - 1, 3]
+    if c <= 0.0:
+        return False
+    # Buyback-bid reclaim: down prior session, reclaim prior close late morning.
+    target = 780 if mode == 2 else entry_start
+    if minute_et != target:
+        return False
+    thr = 0.0025 if mode == 1 else stretch
+    back = bpd - (955 - minute_et) // 5
+    prior_close = ohlc_window[n - 1 - back, 3]
+    prior_prior = ohlc_window[n - 1 - back - bpd, 3]
+    return (prior_close / prior_prior - 1.0 <= -thr
+            and c > prior_close)
+
+
+class _BuybackBidBase(Strategy):
+    """Base for Intraday_Buyback_Bid_Reclaim_Long (accepted 2026-12-22).
+
+    Extracted unchanged from the 2026-12-22 long-only momentum shared
+    kernel (mechanism 4) when the strategy was accepted as the 4th
+    Master Ledger family; entry/exit/sizing logic identical to the
+    validated V1 configuration.
+    """
+    strategy_type_id: int = 0
+    timezone: str = "America/New_York"
+    is_intraday_strategy: bool = True
+    requires_volume: bool = False
+    mechanism_id: int = 0
+
+    def __init__(self, mechanism: int = 0, atr_window: int = 14,
+                 stretch_mult: float = 0.005, aux_mult: float = 0.0,
+                 sl_mult: float = 2.0, tp_mult: float = 3.75,
+                 time_exit_bars: int = 59, entry_mode: int = 0,
+                 risk_pct: float = 0.01, bar_minutes: int = 5,
+                 max_trades_daily: int = 1, entry_start_et: int = 660,
+                 entry_end_et: int = 660, leverage: float = 10.0,
+                 time_exit_et: int = 955, bars_per_day: int = 264,
+                 point_val: float = 1.0, symbol: Optional[str] = None,
+                 lot_step: Optional[float] = None):
+        self.mechanism = int(mechanism) if int(mechanism) else int(type(self).mechanism_id)
+        self.atr_window = int(atr_window)
+        self.stretch_mult = float(stretch_mult)
+        self.aux_mult = float(aux_mult)
+        self.sl_mult = float(sl_mult)
+        self.tp_mult = float(tp_mult)
+        self.time_exit_bars = int(time_exit_bars)
+        self.entry_mode = int(entry_mode)
+        self.risk_pct = float(risk_pct)
+        self.bar_minutes = int(bar_minutes)
+        self.max_trades_daily = int(max_trades_daily)
+        self.entry_start_et = int(entry_start_et)
+        self.entry_end_et = int(entry_end_et)
+        self.leverage = float(leverage)
+        self.time_exit_et = int(time_exit_et)
+        self.symbol = symbol
+        if symbol is not None:
+            reg_point_val, reg_lot_step = resolve_instrument_economics(symbol)
+            self.point_val = float(reg_point_val)
+            self.lot_step = float(reg_lot_step)
+            self.bars_per_day = int(BARS_PER_DAY_BY_SYMBOL.get(symbol, bars_per_day))
+        else:
+            self.point_val = float(point_val)
+            self.lot_step = float(lot_step) if lot_step is not None else 0.01
+            self.bars_per_day = int(bars_per_day)
+        self.lookback, self.param_vector = self.pack_params({
+            'mechanism': self.mechanism, 'atr_window': self.atr_window,
+            'stretch_mult': self.stretch_mult, 'aux_mult': self.aux_mult,
+            'sl_mult': self.sl_mult, 'tp_mult': self.tp_mult,
+            'time_exit_bars': self.time_exit_bars, 'entry_mode': self.entry_mode,
+            'risk_pct': self.risk_pct, 'bar_minutes': self.bar_minutes,
+            'max_trades_daily': self.max_trades_daily,
+            'entry_start_et': self.entry_start_et, 'entry_end_et': self.entry_end_et,
+            'leverage': self.leverage, 'time_exit_et': self.time_exit_et,
+            'bars_per_day': self.bars_per_day, 'point_val': self.point_val,
+            'lot_step': self.lot_step})
+        self.bar_buffer = deque(maxlen=self.lookback)
+        self.position_state = 0
+        self.current_units = 0.0
+
+    @classmethod
+    def pack_params(cls, params: Optional[Dict[str, Any]] = None) -> Tuple[int, np.ndarray]:
+        p = params or {}
+        vec = np.array([
+            float(p.get('mechanism', cls.mechanism_id)),
+            float(p.get('atr_window', 14)),
+            float(p.get('stretch_mult', 0.005)),
+            float(p.get('aux_mult', 0.0)),
+            float(p.get('sl_mult', 2.0)),
+            float(p.get('tp_mult', 3.75)),
+            float(p.get('time_exit_bars', 59)),
+            float(p.get('entry_mode', 0)),
+            float(p.get('risk_pct', 0.01)),
+            float(p.get('bar_minutes', 5)),
+            float(p.get('max_trades_daily', 1)),
+            float(p.get('entry_start_et', 660)),
+            float(p.get('entry_end_et', 660)),
+            float(p.get('leverage', 10.0)),
+            float(p.get('time_exit_et', 955)),
+            float(p.get('bars_per_day', 264)),
+            float(p.get('point_val', 1.0)),
+            float(p.get('lot_step', 0.01)),
+        ], dtype=np.float64)
+        return 900, vec
+
+    @staticmethod
+    @njit(nogil=True, fastmath={'reassoc', 'arcp', 'contract', 'afn'})
+    def evaluate_jit(close_price: float, ohlc_window: np.ndarray,
+                     position_state: int, current_units: float,
+                     allocated_equity: float, params: np.ndarray,
+                     minute_et: int, curr_day_id: int) -> Tuple[int, float, int, float, float]:
+        if minute_et < 0 or close_price <= 0.0 or np.isnan(close_price):
+            return position_state, current_units, EXIT_NONE, 0.0, 0.0
+        atr_window = int(params[1])
+        sl_mult = params[4]
+        tp_mult = params[5]
+        time_exit_bars = int(params[6])
+        risk_pct = params[8]
+        max_trades = int(params[10])
+        leverage = params[13] if params[13] > 0.0 else 1.0
+        time_exit_et = int(params[14])
+        point_val = params[16] if params[16] > 0.0 else 1.0
+        lot_step = params[17] if params[17] > 0.0 else 0.01
+        n = ohlc_window.shape[0]
+        today_code = curr_day_id % 10000
+        high = position_state // 10000000000
+        base = position_state % 10000000000
+        stored_day = base // 1000000
+        rem = base % 1000000
+        entry_minute = rem // 100
+        trades_today = (rem % 100) // 10
+        code = rem % 10
+        # Legacy probe state (register_baseline): stored_day*1e8 schema.
+        if stored_day != today_code:
+            leg_day = position_state // 100000000
+            leg_rem = position_state % 100000000
+            if leg_day == today_code and leg_rem % 10 == 1:
+                stored_day = today_code
+                entry_minute = leg_rem // 100
+                trades_today = (leg_rem % 100) // 10
+                code = 1
+                high = 0
+        if stored_day != today_code:
+            was_active = (code == 1)
+            stored_day = today_code
+            trades_today = 0
+            entry_minute = 0
+            code = 0
+            high = 0
+            if was_active:
+                return stored_day * 1000000, 0.0, EXIT_TIME, 0.0, 0.0
+        if code == 1:
+            held = high + 1 if high > 0 else 4
+            idx_entry = n - held
+            if idx_entry < 0:
+                idx_entry = 0
+            entry_close = ohlc_window[idx_entry, 3]
+            atr_e = _atr_ending_at_jit(ohlc_window, idx_entry, atr_window)
+            if atr_e <= 0.0:
+                return (stored_day * 1000000 + trades_today * 10 + 2), 0.0, EXIT_TIME, 0.0, 0.0
+            sl = entry_close - sl_mult * atr_e
+            tp = entry_close + tp_mult * atr_e
+            label = EXIT_NONE
+            if minute_et >= time_exit_et or held > time_exit_bars:
+                label = EXIT_TIME
+            elif close_price >= tp:
+                label = EXIT_TP
+            elif close_price <= sl:
+                label = EXIT_SL
+            if label != EXIT_NONE:
+                new_code = 2 if trades_today >= max_trades else 0
+                return (stored_day * 1000000 + entry_minute * 100
+                        + trades_today * 10 + new_code), 0.0, label, 0.0, 0.0
+            return (held * 10000000000 + stored_day * 1000000
+                    + entry_minute * 100 + trades_today * 10 + 1), current_units, EXIT_NONE, sl, tp
+        if code == 0 and trades_today < max_trades and n >= 30:
+            if _buyback_bid_signal(ohlc_window, minute_et, curr_day_id, params):
+                atr = _atr_ending_at_jit(ohlc_window, n - 1, atr_window)
+                risk_dist = sl_mult * atr
+                if atr > 0.0 and risk_dist > 0.0:
+                    budget = allocated_equity * risk_pct / leverage
+                    raw = math.floor(budget / (risk_dist * point_val)) if point_val > 0.0 else 0.0
+                    size = raw if raw > 1.0 else 1.0
+                    if allocated_equity > 0.0:
+                        cap = math.floor(((allocated_equity * 0.99) / close_price) / lot_step) * lot_step
+                        if size > cap:
+                            size = cap
+                    else:
+                        size = 0.0
+                    if size >= lot_step:
+                        trades_today += 1
+                        sl = close_price - risk_dist
+                        tp = close_price + tp_mult * atr
+                        return (1 * 10000000000 + stored_day * 1000000
+                                + minute_et * 100 + trades_today * 10 + 1), size, EXIT_NONE, sl, tp
+        return (stored_day * 1000000 + entry_minute * 100
+                + trades_today * 10 + code), 0.0, EXIT_NONE, 0.0, 0.0
+
+    def sync_position_state(self, position_state: Any):
+        self.position_state = int(position_state) if isinstance(position_state, (int, np.integer)) else 0
+        if (self.position_state % 10) == 0:
+            self.current_units = 0.0
+
+    def reset_state(self):
+        self.position_state = 0
+        self.current_units = 0.0
+        self.bar_buffer.clear()
+
+    def generate_signal(self, current_bar: Dict[str, Any], allocated_equity: float) -> Dict[str, Any]:
+        close_p = current_bar.get('close')
+        if close_p is None or close_p <= 0.0 or np.isnan(close_p):
+            return {"target_units": 0.0, "stop_loss": None, "take_profit": None, "exit_reason": None}
+        self.bar_buffer.append([float(current_bar.get('open', close_p)),
+                                float(current_bar.get('high', close_p)),
+                                float(current_bar.get('low', close_p)),
+                                float(close_p)])
+        if len(self.bar_buffer) < 10:
+            return {"target_units": 0.0, "stop_loss": None, "take_profit": None, "exit_reason": None}
+        dt = pd.to_datetime(current_bar.get('timestamp'))
+        dt_et = dt.tz_localize('UTC').tz_convert('America/New_York') if dt.tz is None else dt.tz_convert('America/New_York')
+        minute_et = dt_et.hour * 60 + dt_et.minute
+        day_id = dt_et.year * 10000 + dt_et.month * 100 + dt_et.day
+        ohlc_arr = np.array(list(self.bar_buffer), dtype=np.float64)
+        new_state, target_u, exit_reason, stop_loss, take_profit = self.evaluate_jit(
+            close_price=float(close_p), ohlc_window=ohlc_arr,
+            position_state=self.position_state, current_units=self.current_units,
+            allocated_equity=float(allocated_equity), params=self.param_vector,
+            minute_et=minute_et, curr_day_id=day_id)
+        self.position_state = new_state
+        self.current_units = target_u
+        return {"target_units": self.current_units,
+                "stop_loss": float(stop_loss) if stop_loss > 0.0 else None,
+                "take_profit": float(take_profit) if take_profit > 0.0 else None,
+                "exit_reason": EXIT_REASON_NAMES.get(exit_reason)}
+
+
+class Intraday_Buyback_Bid_Reclaim_Long(_BuybackBidBase):
+    """Mechanism 4: corporate buyback-bid absorption reclaim (strategy 4)."""
+    strategy_type_id: int = 54
+    mechanism_id: int = 4
+
+
+_buyback_bid_eval = _BuybackBidBase.evaluate_jit
 _intraday_orb_30_eval = Intraday_ORB_30.evaluate_jit
 _intraday_noise_band_trend_eval = Intraday_Noise_Band_Trend_Momentum.evaluate_jit
 _intraday_retest_failure_eval = Intraday_Broken_Level_Retest_Failure_Short.evaluate_jit
@@ -2068,6 +2330,11 @@ def evaluate_strategy_step_levels(strat_type: int,
         )
     if strat_type == 12:
         return _intraday_noise_band_trend_eval(
+            close_price, ohlc_window, position_state, current_units,
+            allocated_equity, params, minute_et, day_et
+        )
+    if strat_type == 54:
+        return _buyback_bid_eval(
             close_price, ohlc_window, position_state, current_units,
             allocated_equity, params, minute_et, day_et
         )
