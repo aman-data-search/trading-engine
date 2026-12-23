@@ -22,15 +22,10 @@ import data_split, holdout, strategy, trial_ledger, validation
 from data_handler import SplitAwareDataLoader
 from labeled_trade_log import write_labeled_trade_log
 
-STRATEGY_SHA256 = "50360ad928cd2f85fac781860b6f75756787ce61fdbc2f7c6807b4271dda684a"
-ORDER_NOTE = "joint holdout ordered by Aman 2026-12-22 15:55 PKT"
+STRATEGY_SHA256 = "471a1ee332951f1ac71005d4f48e625e9ea5faf25dbe8a7d4ddf2dd32f3a5dc9"
+ORDER_NOTE = "joint holdout ordered by Aman 2026-12-24 02:11 PKT"
 JOBS = [
- dict(slug="intraday-pre-holiday-drift-long", class_name="Intraday_Pre_Holiday_Drift_Long", symbol="XAUUSD", config_desc="baseline XAUUSD mechanism 2 RR 1.5 (spec US100.cash, off-home)"),
- dict(slug="intraday-index-rebalance-forced-buying-long", class_name="Intraday_Index_Rebalance_Forced_Buying_Long", symbol="XAUUSD", config_desc="V1 tp_mult 3.75 XAUUSD mechanism 3 RR 1.875 (spec US100.cash, off-home)"),
- dict(slug="intraday-buyback-bid-reclaim-long", class_name="Intraday_Buyback_Bid_Reclaim_Long", symbol="USOIL.cash", config_desc="V1 tp_mult 3.75 USOIL.cash mechanism 4 RR 1.875 (spec US100.cash, off-home)"),
- dict(slug="intraday-festival-season-gold-demand-long", class_name="Intraday_Festival_Season_Gold_Demand_Long", symbol="US100.cash", config_desc="baseline US100.cash mechanism 7 RR 1.5 (home XAUUSD, off-home)"),
- dict(slug="intraday-gold-etf-creation-flow-long", class_name="Intraday_Gold_Etf_Creation_Flow_Long", symbol="BTCUSD", config_desc="baseline BTCUSD mechanism 9 RR 1.5 (home XAUUSD, off-home)"),
- dict(slug="intraday-btc-basis-arbitrage-spot-buying-long", class_name="Intraday_Btc_Basis_Arbitrage_Spot_Buying_Long", symbol="XAUUSD", config_desc="baseline XAUUSD mechanism 10 RR 1.5 (home BTCUSD, off-home)"),
+ dict(slug="intraday-cushing-deliverable-squeeze-long", class_name="Intraday_Cushing_Deliverable_Squeeze_Long", symbol="BTCUSD", config_desc="baseline BTCUSD mechanism 23 RR 1.5 (spec USOIL.cash, off-home)"),
 ]
 # --------------------------------------------------------------------------
 _captured = {}
@@ -171,6 +166,42 @@ class Mirror:
             thr = 0.004 if mode == 1 else float(p["stretch_mult"])
             up = np.zeros(n, dtype=bool); up[48:] = c[48:] / c[:-48] - 1.0 >= thr
             sig = (minute == target) & up
+        elif mech == 11:
+            target = 660 if mode == 2 else int(p["entry_start_et"])
+            dom = self.day_id % 100
+            thr = 0.0 if mode == 1 else float(p["stretch_mult"])
+            back = (target - 570) // 5
+            up = np.zeros(n, dtype=bool); up[back:] = c[back:] / c[:-back] - 1.0 >= thr
+            sig = (minute == target) & (((dom >= 8) & (dom <= 10)) | ((dom >= 22) & (dom <= 24))) & up
+        elif mech == 12:
+            target = 660 if mode == 2 else int(p["entry_start_et"])
+            dom = self.day_id % 100
+            thr = 0.001 if mode == 1 else float(p["stretch_mult"])
+            back = (target - 570) // 5
+            up = np.zeros(n, dtype=bool); up[back:] = c[back:] / c[:-back] - 1.0 >= thr
+            sig = (minute == target) & (dom >= 14) & (dom <= 16) & up
+        elif mech == 13:
+            target = 780 if mode == 2 else int(p["entry_start_et"])
+            mo = (self.day_id // 100) % 100
+            thr = 0.005 if mode == 1 else float(p["stretch_mult"])
+            back = bpd - (955 - target) // 5
+            pc = np.full(n, np.nan); pc[back:] = c[:-back]
+            pp = np.full(n, np.nan); pp[back+bpd:] = c[:-(back+bpd)]
+            sig = (minute == target) & (mo >= 8) & (mo <= 10) & (pc / pp - 1.0 >= thr) & (c > pc)
+        elif mech == 14:
+            target = 660 if mode == 2 else int(p["entry_start_et"])
+            thr = 0.005 if mode == 1 else float(p["stretch_mult"])
+            back = bpd - (955 - target) // 5
+            pc = np.full(n, np.nan); pc[back:] = c[:-back]
+            pp = np.full(n, np.nan); pp[back+bpd:] = c[:-(back+bpd)]
+            sig = (minute == target) & (pc / pp - 1.0 >= thr) & (c > pc)
+        elif mech == 15:
+            target = 780 if mode == 2 else int(p["entry_start_et"])
+            mo = (self.day_id // 100) % 100
+            thr = 0.0015 if mode == 1 else float(p["stretch_mult"])
+            back = (target - 570) // 5
+            up = np.zeros(n, dtype=bool); up[back:] = c[back:] / c[:-back] - 1.0 >= thr
+            sig = (minute == target) & ((mo == 12) | (mo <= 2)) & up
         sig[:2 * bpd + 30] = False
         return np.nan_to_num(sig, nan=False)
 
